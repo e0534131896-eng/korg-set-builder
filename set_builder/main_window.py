@@ -8,7 +8,7 @@ import sys
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from PyQt6.QtCore import Qt, qInstallMessageHandler
-from PyQt6.QtGui import QAction, QCloseEvent
+from PyQt6.QtGui import QAction, QCloseEvent, QIcon
 from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -50,6 +50,9 @@ class SetBuilderMvpWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Korg Pa600 Set Builder — MVP")
+        icon_path = Path(__file__).resolve().parent / "assets" / "app_icon.ico"
+        if icon_path.is_file():
+            self.setWindowIcon(QIcon(str(icon_path)))
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.resize(1280, 780)
 
@@ -1090,6 +1093,9 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setStyleSheet(STUDIO_QSS)
+    icon_path = Path(__file__).resolve().parent / "assets" / "app_icon.ico"
+    if icon_path.is_file():
+        app.setWindowIcon(QIcon(str(icon_path)))
     win = SetBuilderMvpWindow()
     win.show()
     return app.exec()

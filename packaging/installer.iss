@@ -14,6 +14,7 @@ OutputBaseFilename=KorgSetBuilder-Setup
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\set_builder\assets\app_icon.ico
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -25,8 +26,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "..\dist\KorgSetBuilder\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Korg Pa600 Set Builder"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\set_builder_mvp.py"""; WorkingDir: "{app}"
-Name: "{autodesktop}\Korg Pa600 Set Builder"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\set_builder_mvp.py"""; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\Korg Pa600 Set Builder"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\set_builder_mvp.py"""; WorkingDir: "{app}"; IconFilename: "{app}\set_builder\assets\app_icon.ico"
+Name: "{autodesktop}\Korg Pa600 Set Builder"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\set_builder_mvp.py"""; WorkingDir: "{app}"; IconFilename: "{app}\set_builder\assets\app_icon.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\set_builder_mvp.py"""; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Korg Pa600 Set Builder}"; Flags: nowait postinstall skipifsilent
