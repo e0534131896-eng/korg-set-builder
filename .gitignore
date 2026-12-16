@@ -1,0 +1,25 @@
+# Local archive & user data
+_archive/
+sets/
+*.xlsx
+~$*
+
+# Build artifacts
+dist/
+build/
+*.exe
+*.zip
+
+# Python & tests
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/

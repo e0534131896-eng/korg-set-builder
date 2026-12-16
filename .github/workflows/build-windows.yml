@@ -1,0 +1,69 @@
+name: Build Windows Packages
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13.3"
+
+      - name: Install dev dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Run unit tests
+        run: pytest -q
+
+      - name: Build Python embeddable + portable archive
+        shell: pwsh
+        run: ./packaging/build_embed.ps1 -PythonVersion "3.13.3"
+
+      - name: Locate or install Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "ISCC.exe not found after installation"
+          }
+          echo "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Build Inno Setup installer
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}"
+          if ($ver -match '^v(.+)$') { $ver = $Matches[1] } else { $ver = "0.1.0" }
+          & "$env:ISCC" "/DMyAppVersion=$ver" "packaging\installer.iss"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: KorgSetBuilder-Windows
+          path: |
+            dist/KorgSetBuilder-Portable.zip
+            dist/KorgSetBuilder-Setup.exe
+
+      - name: Create GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/KorgSetBuilder-Portable.zip
+            dist/KorgSetBuilder-Setup.exe

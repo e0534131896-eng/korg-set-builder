@@ -1,0 +1,58 @@
+"""Save and load Set Builder MVP project state (.korgproj JSON)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Dict, List, Tuple
+
+from .models import STS_SECTIONS, SelectedEntry
+
+
+def save_builder_project(
+    path: Path,
+    source_dirs: Dict[str, Path],
+    selections: Dict[Tuple[str, str, int], SelectedEntry],
+    target_bank_names: Dict[str, str],
+    auto_relocate_perfs: bool,
+    auto_relocate_pads: bool,
+) -> None:
+    """Serialize current Set Builder state to a UTF-8 JSON project file."""
+    sel_list: List[Dict[str, Any]] = []
+    for (sn, kind, _idx), entry in selections.items():
+        it = entry.item
+        sel_list.append(
+            {
+                "set_name": sn,
+                "kind": kind,
+                "src_bank": it.bank_file.upper(),
+                "src_slot": it.slot_index,
+                "dst_bank": entry.dst_bank.upper(),
+                "dst_slot": entry.dst_slot,
+                "sts_mask": list(entry.sts_mask) if kind == "style" else list(STS_SECTIONS),
+                "custom_name": entry.custom_name,
+                "sts_overrides": {
+                    sec: [p_sn, p_bf, p_sl] for sec, (p_sn, p_bf, p_sl) in entry.sts_overrides.items()
+                }
+                if kind == "style" and entry.sts_overrides
+                else {},
+            }
+        )
+
+    payload = {
+        "version": 1,
+        "sources": {sn: str(p) for sn, p in source_dirs.items()},
+        "target_bank_names": dict(target_bank_names),
+        "auto_relocate_perfs": bool(auto_relocate_perfs),
+        "auto_relocate_pads": bool(auto_relocate_pads),
+        "selections": sel_list,
+    }
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_builder_project(path: Path) -> Dict[str, Any]:
+    """Read and validate a Set Builder JSON project file."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.get("version") != 1:
+        raise ValueError("קובץ פרויקט לא תקין או גרסה לא נתמכת.")
+    return data
