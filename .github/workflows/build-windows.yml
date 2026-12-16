@@ -34,7 +34,11 @@ jobs:
           pytest -q
           python -c "import korg_pa, set_builder.main_window; print('Import smoke check OK')"
 
-      - name: Build Python embeddable + portable archive
+      - name: Install 7-Zip-Zstandard for Portable SFX
+        shell: pwsh
+        run: choco install 7zip-zstd -y --no-progress
+
+      - name: Build Python embeddable + Zstandard portable packages
         shell: pwsh
         run: ./packaging/build_embed.ps1 -PythonVersion "3.13.3"
 
@@ -62,7 +66,8 @@ jobs:
         with:
           name: KorgSetBuilder-Windows
           path: |
-            dist/KorgSetBuilder-Portable.zip
+            dist/KorgSetBuilder-Portable.tar.zst
+            dist/KorgSetBuilder-Portable.exe
             dist/KorgSetBuilder-Setup.exe
 
       - name: Create GitHub Release on tag
@@ -70,5 +75,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/KorgSetBuilder-Portable.zip
+            dist/KorgSetBuilder-Portable.tar.zst
+            dist/KorgSetBuilder-Portable.exe
             dist/KorgSetBuilder-Setup.exe

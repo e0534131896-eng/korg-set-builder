@@ -32,7 +32,8 @@ pytest -q
 
 ## Windows Packaging (GitHub Actions)
 
-Every push to `main`/`master` or tag `v*` builds two Windows distributions using Python Embeddable + `PyQt6`:
+Every push to `main`/`master` or tag `v*` builds Windows distributions using Python Embeddable + `PyQt6`:
 
 - `KorgSetBuilder-Setup.exe` — Inno Setup installer (per-user, no admin required)
-- `KorgSetBuilder-Portable.zip` — Portable folder with `Launch_Korg_Set_Builder.bat`
+- `KorgSetBuilder-Portable.exe` — Zstandard self-extracting portable executable (7-Zip ZS SFX)
+- `KorgSetBuilder-Portable.tar.zst` — Zstandard-compressed portable archive with `Launch_Korg_Set_Builder.bat`
