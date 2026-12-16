@@ -27,7 +27,10 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Run unit tests
-        run: pytest -q
+        shell: pwsh
+        run: |
+          pytest -q
+          python -c "import korg_pa, set_builder.main_window; print('Import smoke check OK')"
 
       - name: Build Python embeddable + portable archive
         shell: pwsh
