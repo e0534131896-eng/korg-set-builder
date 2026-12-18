@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QMimeData, QPoint, Qt, pyqtSignal
+from PyQt6.QtGui import QDrag
 from PyQt6.QtWidgets import (
+    QApplication,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -21,6 +23,67 @@ from .properties_panel import KindSlotsMap, PreviewSlotInfo, PropertiesPanel
 __all__ = ["KindSlotsMap", "OrganPreviewWidget", "PreviewSlotInfo"]
 
 
+class _SlotFrame(QFrame):
+    """Clickable LCD slot cell supporting target drag-and-drop reordering."""
+
+    def __init__(self, slot_offset: int, owner: "OrganPreviewWidget") -> None:
+        super().__init__()
+        self._slot_offset = slot_offset
+        self._owner = owner
+        self._drag_start_pos: Optional[QPoint] = None
+        self.setAcceptDrops(owner._mode == "target")
+
+    def mousePressEvent(self, ev) -> None:  # type: ignore[override]
+        if ev.button() == Qt.MouseButton.LeftButton:
+            self._drag_start_pos = ev.position().toPoint()
+            self._owner._on_slot_clicked(self._slot_offset, ev.modifiers())
+            ev.accept()
+            return
+        super().mousePressEvent(ev)
+
+    def mouseMoveEvent(self, ev) -> None:  # type: ignore[override]
+        if self._owner._mode != "target":
+            super().mouseMoveEvent(ev)
+            return
+        if not (ev.buttons() & Qt.MouseButton.LeftButton) or self._drag_start_pos is None:
+            return
+        if (ev.position().toPoint() - self._drag_start_pos).manhattanLength() < QApplication.startDragDistance():
+            return
+        if not self._owner._is_slot_occupied(self._slot_offset):
+            return
+        self._drag_start_pos = None
+        abs_slot = self._owner._abs_slot(self._slot_offset)
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setData("application/x-korg-slot", str(abs_slot).encode("utf-8"))
+        drag.setMimeData(mime)
+        drag.exec(Qt.DropAction.MoveAction)
+
+    def dragEnterEvent(self, ev) -> None:  # type: ignore[override]
+        if self._owner._mode == "target" and ev.mimeData().hasFormat("application/x-korg-slot"):
+            ev.acceptProposedAction()
+            return
+        super().dragEnterEvent(ev)
+
+    def dropEvent(self, ev) -> None:  # type: ignore[override]
+        if self._owner._mode == "target" and ev.mimeData().hasFormat("application/x-korg-slot"):
+            try:
+                src_slot = int(bytes(ev.mimeData().data("application/x-korg-slot")).decode("utf-8"))
+            except ValueError:
+                return
+            dst_slot = self._owner._abs_slot(self._slot_offset)
+            if src_slot != dst_slot:
+                self._owner.target_slots_swapped.emit(
+                    self._owner._current_kind,
+                    self._owner._current_bank[self._owner._current_kind],
+                    src_slot,
+                    dst_slot,
+                )
+            ev.acceptProposedAction()
+            return
+        super().dropEvent(ev)
+
+
 class OrganPreviewWidget(QWidget):
     """Retro Pa600 LCD screen preview with a side Properties/Copy Panel (target or source mode)."""
 
@@ -31,12 +94,23 @@ class OrganPreviewWidget(QWidget):
     set_base_requested = pyqtSignal()
     target_item_sts_changed = pyqtSignal(str, int, tuple)
     target_item_sts_override_changed = pyqtSignal(str, int, str, object)
+    target_slots_swapped = pyqtSignal(str, str, int, int)
+    target_page_removed = pyqtSignal(str, str, int)
+    target_item_moved = pyqtSignal(str, int, str, int)
+    target_pad_volume_changed = pyqtSignal(int, int)
+    target_tempo_changed = pyqtSignal(int, int)
+    target_tempo_reset = pyqtSignal(int)
+    target_batch_tempo_applied = pyqtSignal(list, object)
+    sts_bar_toggled = pyqtSignal(str, int, tuple)
 
     source_bank_action = pyqtSignal(str, str, str, bool)
     source_page_action = pyqtSignal(str, str, int, str, int, bool)
+    source_bank_sts_action = pyqtSignal(str, str, str, tuple, bool)
+    source_page_sts_action = pyqtSignal(str, str, int, str, int, tuple, bool)
     source_item_action = pyqtSignal(str, int, str, int, tuple, bool)
     source_item_sts_changed = pyqtSignal(str, int, tuple)
     source_item_sts_override_changed = pyqtSignal(str, int, str, object)
+    source_multi_action = pyqtSignal(str, list, str, int, str)
 
     _KIND_CONFIG: Dict[str, Tuple[str, str, Sequence[Tuple[str, str]], int]] = {
         "style": ("מקצבים", "STYLE SELECT", STYLE_BANKS, 5),
@@ -61,16 +135,21 @@ class OrganPreviewWidget(QWidget):
         }
         self._current_page: Dict[str, int] = {"style": 0, "perf": 0, "pad": 0}
         self._selected_slot: Optional[int] = 0
+        self._multi_selected_slots: Set[int] = set()
+        self._multi_select_mode: bool = False
         self._active_focus: str = "bank"
         self._slots_by_kind: Dict[str, KindSlotsMap] = {"style": {}, "perf": {}, "pad": {}}
         self._bank_names: Dict[str, str] = {}
         self._target_pcm_ref_count: Dict[bytes, int] = {}
+        self._occupied_target_slots: Dict[str, Set[Tuple[str, int]]] = {}
 
         self._kind_btns: Dict[str, QPushButton] = {}
         self._bank_btns: List[Tuple[str, str, QPushButton]] = []
         self._page_btns: List[QPushButton] = []
         self._slot_frames: List[Tuple[QFrame, QLabel]] = []
         self._slot_extras: List[Tuple[QLabel, List[QLabel]]] = []
+        self._sts_bar_btns: List[QPushButton] = []
+        self._multi_toggle_btn: Optional[QPushButton] = None
 
         self._init_ui()
         self._rebuild_bank_and_page_bars()
@@ -89,13 +168,23 @@ class OrganPreviewWidget(QWidget):
         self._props_panel.set_base_requested.connect(self.set_base_requested)
         self._props_panel.source_bank_action.connect(self.source_bank_action)
         self._props_panel.source_page_action.connect(self.source_page_action)
+        self._props_panel.source_bank_sts_action.connect(self.source_bank_sts_action)
+        self._props_panel.source_page_sts_action.connect(self.source_page_sts_action)
         self._props_panel.source_item_action.connect(self.source_item_action)
         if self._mode == "source":
             self._props_panel.item_sts_changed.connect(self.source_item_sts_changed)
             self._props_panel.item_sts_override_changed.connect(self.source_item_sts_override_changed)
+            if hasattr(self._props_panel, "source_multi_copy_requested"):
+                self._props_panel.source_multi_copy_requested.connect(self._on_props_multi_copy_requested)
         else:
             self._props_panel.item_sts_changed.connect(self.target_item_sts_changed)
             self._props_panel.item_sts_override_changed.connect(self.target_item_sts_override_changed)
+            self._props_panel.target_page_removed.connect(self.target_page_removed)
+            self._props_panel.target_item_moved.connect(self.target_item_moved)
+            self._props_panel.target_pad_volume_changed.connect(self.target_pad_volume_changed)
+            self._props_panel.target_tempo_changed.connect(self.target_tempo_changed)
+            self._props_panel.target_tempo_reset.connect(self.target_tempo_reset)
+            self._props_panel.target_batch_tempo_requested.connect(self._on_props_batch_tempo_requested)
         outer.addWidget(self._props_panel)
 
         lcd_wrap = QWidget()
@@ -171,6 +260,18 @@ class OrganPreviewWidget(QWidget):
             self._kind_btns[kind] = btn
             kind_bar.addWidget(btn)
         kind_bar.addStretch()
+        if self._mode == "source":
+            self._multi_toggle_btn = QPushButton("בחירה מרובה")
+            self._multi_toggle_btn.setCheckable(True)
+            self._multi_toggle_btn.setFixedHeight(23)
+            self._multi_toggle_btn.setToolTip("הפעל בחירה מרובה של משבצות (או החזק Ctrl ולחץ)")
+            self._multi_toggle_btn.setStyleSheet(
+                "QPushButton { padding: 1px 10px; border: 1px solid #68686A; border-radius: 3px; "
+                "background: #E2E2E4; color: #1E1E20; font-family: Tahoma, 'Segoe UI'; font-size: 11px; font-weight: bold; }"
+                "QPushButton:checked { background: #7C3AED; color: #FFFFFF; border-color: #5B21B6; }"
+            )
+            self._multi_toggle_btn.toggled.connect(self._on_multi_toggle)
+            kind_bar.addWidget(self._multi_toggle_btn)
         lcd_layout.addWidget(tab_strip)
 
         body = QWidget()
@@ -198,7 +299,7 @@ class OrganPreviewWidget(QWidget):
         slots_grid.setSpacing(1)
 
         for idx in range(8):
-            frame = QFrame()
+            frame = _SlotFrame(idx, self)
             frame.setCursor(Qt.CursorShape.PointingHandCursor)
             vbox = QVBoxLayout(frame)
             vbox.setContentsMargins(6, 3, 6, 3)
@@ -232,13 +333,16 @@ class OrganPreviewWidget(QWidget):
                 dot.setVisible(False)
                 bot_row.addWidget(dot)
                 sts_dots.append(dot)
+            custom_sts_dot = QLabel()
+            custom_sts_dot.setFixedSize(8, 8)
+            custom_sts_dot.setVisible(False)
+            bot_row.addWidget(custom_sts_dot)
             bot_row.addStretch()
             vbox.addLayout(bot_row)
 
-            frame.mousePressEvent = lambda _ev, s_idx=idx: self._on_slot_clicked(s_idx)  # type: ignore[method-assign]
             slots_grid.addWidget(frame, idx % 4, idx // 4)
             self._slot_frames.append((frame, lbl_name))
-            self._slot_extras.append((lbl_num, sts_dots))
+            self._slot_extras.append((lbl_num, sts_dots, custom_sts_dot))
 
         center_layout.addWidget(grid_frame, stretch=1)
 
@@ -261,18 +365,147 @@ class OrganPreviewWidget(QWidget):
         lcd_layout.addWidget(body, stretch=1)
         bezel_layout.addWidget(lcd, stretch=1)
         lcd_wrap_lay.addWidget(bezel)
+
+        self._sts_bar_host = QFrame()
+        self._sts_bar_host.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self._sts_bar_host.setFixedWidth(850)
+        self._sts_bar_host.setFixedHeight(56)
+        self._sts_bar_host.setStyleSheet(
+            "QFrame { background: #1A1D21; border: 2px solid #3A3F47; border-radius: 6px; }"
+        )
+        sts_lay = QHBoxLayout(self._sts_bar_host)
+        sts_lay.setContentsMargins(10, 5, 10, 5)
+        sts_lay.setSpacing(8)
+        for idx, sec in enumerate(STS_SECTIONS):
+            btn = QPushButton(f"{sec}\n---")
+            btn.setCheckable(True)
+            btn.setFixedHeight(42)
+            btn.clicked.connect(lambda _c, s_idx=idx: self._on_sts_bar_clicked(s_idx))
+            sts_lay.addWidget(btn, stretch=1)
+            self._sts_bar_btns.append(btn)
+        lcd_wrap_lay.addWidget(self._sts_bar_host)
+
         outer.addWidget(lcd_wrap, stretch=1)
 
-    def _on_slot_clicked(self, slot_offset: int) -> None:
+    def _abs_slot(self, slot_offset: int) -> int:
+        cur_page = self._current_page[self._current_kind]
+        return cur_page * 8 + slot_offset
+
+    def _is_slot_occupied(self, slot_offset: int) -> bool:
+        kind = self._current_kind
+        cur_bank = self._current_bank[kind]
+        abs_slot = self._abs_slot(slot_offset)
+        return len(self._slots_by_kind.get(kind, {}).get((cur_bank, abs_slot), [])) > 0
+
+    def multi_selected_slots(self) -> Set[int]:
+        return set(self._multi_selected_slots)
+
+    def multi_selected_item_indices(self) -> List[int]:
+        kind = self._current_kind
+        cur_bank = self._current_bank[kind]
+        slots_map = self._slots_by_kind.get(kind, {})
+        indices: List[int] = []
+        for sl in sorted(self._multi_selected_slots):
+            entries = slots_map.get((cur_bank, sl), [])
+            if len(entries) == 1:
+                indices.append(entries[0].item_index)
+        return indices
+
+    def clear_multi_selection(self) -> None:
+        self._multi_selected_slots.clear()
+        self._refresh_view()
+
+    def _on_multi_toggle(self, checked: bool) -> None:
+        self._multi_select_mode = checked
+
+    def _on_props_multi_copy_requested(
+        self, dst_bank: str = "", dst_page: int = 0, placement_mode: str = "fill_free"
+    ) -> None:
+        indices = self.multi_selected_item_indices()
+        if indices:
+            self.source_multi_action.emit(self._current_kind, indices, dst_bank, dst_page, placement_mode)
+
+    def _on_props_batch_tempo_requested(self, bpm: object) -> None:
+        if self._mode != "target" or self._current_kind != "style":
+            return
+        slots_map = self._slots_by_kind.get("style", {})
+        cur_bank = self._current_bank["style"]
+        indices: List[int] = []
+        if len(self._multi_selected_slots) > 1:
+            indices = self.multi_selected_item_indices()
+        elif self._active_focus == "page":
+            base = self._current_page["style"] * 8
+            for sl in range(base, base + 8):
+                for info in slots_map.get((cur_bank, sl), []):
+                    indices.append(info.item_index)
+        elif self._active_focus == "bank":
+            for (bf, _sl), lst in slots_map.items():
+                if bf == cur_bank:
+                    for info in lst:
+                        indices.append(info.item_index)
+        if indices:
+            self.target_batch_tempo_applied.emit(indices, bpm)
+
+    def _on_slot_clicked(
+        self,
+        slot_offset: int,
+        modifiers: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier,
+    ) -> None:
+        is_ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+        if (self._mode == "source" and (is_ctrl or self._multi_select_mode)) or (
+            self._mode == "target" and is_ctrl
+        ):
+            abs_slot = self._abs_slot(slot_offset)
+            if (
+                self._mode == "target"
+                and is_ctrl
+                and not self._multi_selected_slots
+                and self._selected_slot is not None
+                and self._selected_slot != slot_offset
+                and self._is_slot_occupied(self._selected_slot)
+            ):
+                self._multi_selected_slots.add(self._abs_slot(self._selected_slot))
+            if abs_slot in self._multi_selected_slots:
+                self._multi_selected_slots.remove(abs_slot)
+            elif self._is_slot_occupied(slot_offset):
+                self._multi_selected_slots.add(abs_slot)
+        elif self._mode == "target":
+            self._multi_selected_slots.clear()
         self._selected_slot = slot_offset
         self._active_focus = "item"
         self._refresh_view()
+
+    def _on_sts_bar_clicked(self, sts_idx: int) -> None:
+        if self._current_kind != "style" or self._selected_slot is None:
+            return
+        cur_bank = self._current_bank["style"]
+        abs_slot = self._abs_slot(self._selected_slot)
+        entries = self._slots_by_kind.get("style", {}).get((cur_bank, abs_slot), [])
+        if len(entries) != 1:
+            self._refresh_sts_bar()
+            return
+        info = entries[0]
+        sec = STS_SECTIONS[sts_idx]
+        cur_set = set(info.sts_mask)
+        if sec in cur_set:
+            cur_set.remove(sec)
+        else:
+            cur_set.add(sec)
+        new_mask = tuple(s for s in STS_SECTIONS if s in cur_set)
+        info.sts_mask = new_mask
+        self._refresh_view()
+        self.sts_bar_toggled.emit("style", info.item_index, new_mask)
+        if self._mode == "source":
+            self.source_item_sts_changed.emit("style", info.item_index, new_mask)
+        else:
+            self.target_item_sts_changed.emit("style", info.item_index, new_mask)
 
     def select_kind(self, kind: str) -> None:
         if kind not in self._KIND_CONFIG:
             return
         self._current_kind = kind
         self._selected_slot = 0
+        self._multi_selected_slots.clear()
         self._active_focus = "bank"
         for k, btn in self._kind_btns.items():
             btn.setChecked(k == kind)
@@ -282,14 +515,31 @@ class OrganPreviewWidget(QWidget):
     def select_bank(self, bank_file: str) -> None:
         self._current_bank[self._current_kind] = bank_file.upper()
         self._selected_slot = 0
+        self._multi_selected_slots.clear()
         self._active_focus = "bank"
         self._refresh_view()
 
     def select_page(self, page_idx: int) -> None:
         self._current_page[self._current_kind] = page_idx
         self._selected_slot = 0
+        self._multi_selected_slots.clear()
         self._active_focus = "page"
         self._refresh_view()
+
+    def select_slot(self, slot_offset: int) -> None:
+        if 0 <= slot_offset < 8:
+            self._selected_slot = slot_offset
+            self._active_focus = "item"
+            self._refresh_view()
+
+    def set_occupied_target_slots(self, occupied_by_kind: Dict[str, Set[Tuple[str, int]]]) -> None:
+        self._occupied_target_slots = {k: set(v) for k, v in occupied_by_kind.items()}
+        _, _, banks, n_pages = self._KIND_CONFIG[self._current_kind]
+        self._props_panel.set_target_choices(
+            banks,
+            n_pages,
+            occupied_slots=self._occupied_target_slots.get(self._current_kind),
+        )
 
     def set_perf_choices(self, tabs_data: Sequence[Tuple[str, Sequence[object]]]) -> None:
         self._props_panel.set_perf_choices(tabs_data)  # type: ignore[arg-type]
@@ -345,7 +595,11 @@ class OrganPreviewWidget(QWidget):
             self._page_bar.addWidget(btn, stretch=1)
             self._page_btns.append(btn)
 
-        self._props_panel.set_target_choices(banks, n_pages)
+        self._props_panel.set_target_choices(
+            banks,
+            n_pages,
+            occupied_slots=self._occupied_target_slots.get(self._current_kind),
+        )
 
     def _state_button_qss(self, total_cnt: int, sel_cnt: int, font_px: int = 12) -> str:
         if self._mode == "source":
@@ -404,15 +658,18 @@ class OrganPreviewWidget(QWidget):
         base_slot = cur_page * 8
         selected_title = "---"
         for i, (frame, lbl_name) in enumerate(self._slot_frames):
-            lbl_num, sts_dots = self._slot_extras[i]
-            lbl_num.setText(f"{base_slot + i + 1:02d}")
-            entries = slots_map.get((cur_bank, base_slot + i), [])
+            lbl_num, sts_dots, custom_sts_dot = self._slot_extras[i]
+            abs_slot = base_slot + i
+            is_multi = self._mode == "source" and abs_slot in self._multi_selected_slots
+            lbl_num.setText(f"✓ {abs_slot + 1:02d}" if is_multi else f"{abs_slot + 1:02d}")
+            entries = slots_map.get((cur_bank, abs_slot), [])
             is_sel = self._selected_slot == i
             if not entries:
                 lbl_name.setText("")
                 lbl_name.setStyleSheet("border: none; background: transparent;")
                 for dot in sts_dots:
                     dot.setVisible(False)
+                custom_sts_dot.setVisible(False)
                 lbl_num.setStyleSheet(
                     f"color: {'#BAE6FD' if is_sel else '#9CA3AF'}; font-family: Tahoma, 'Segoe UI'; "
                     "font-size: 9px; font-weight: bold; border: none; background: transparent;"
@@ -431,31 +688,60 @@ class OrganPreviewWidget(QWidget):
                     if self._mode == "target"
                     else ""
                 )
-                show_sts = kind in ("style", "perf")
+                show_sts = kind == "style"
                 for sec, dot in zip(STS_SECTIONS, sts_dots):
                     dot.setVisible(show_sts)
                     if show_sts:
                         active = sec in info.sts_mask
-                        if is_sel:
+                        overridden = sec in info.sts_overrides
+                        if overridden:
+                            dot_col = "#F59E0B"
+                        elif is_sel:
                             dot_col = "#FFFFFF" if active else "rgba(255, 255, 255, 0.30)"
                         elif self._mode == "source" and info.is_selected:
                             dot_col = "#065F46" if active else "#A7F3D0"
                         else:
                             dot_col = "#006E96" if active else "#D1D5DB"
                         dot.setStyleSheet(f"background: {dot_col}; border-radius: 3px; border: none;")
+                if show_sts and len(info.sts_mask) < 4:
+                    custom_sts_dot.setVisible(True)
+                    if len(info.sts_mask) == 0:
+                        custom_sts_dot.setStyleSheet("background: #F43F5E; border-radius: 4px; border: 1px solid #FFFFFF;")
+                        custom_sts_dot.setToolTip("ללא STS (0/4)")
+                    else:
+                        custom_sts_dot.setStyleSheet("background: #A855F7; border-radius: 4px; border: 1px solid #FFFFFF;")
+                        custom_sts_dot.setToolTip(f"STS מותאם אישית: {', '.join(info.sts_mask)}")
+                else:
+                    custom_sts_dot.setVisible(False)
 
                 if is_sel:
                     selected_title = info.name
                     lbl_num.setStyleSheet(
-                        "color: #BAE6FD; font-family: Tahoma, 'Segoe UI'; font-size: 9px; font-weight: bold; "
+                        f"color: {'#DDD6FE' if is_multi else '#BAE6FD'}; font-family: Tahoma, 'Segoe UI'; font-size: 9px; font-weight: bold; "
                         "border: none; background: transparent;"
                     )
                     lbl_name.setStyleSheet(
                         "color: #FFFFFF; font-family: Tahoma, 'Segoe UI'; font-size: 15px; font-weight: bold; "
                         "border: none; background: transparent;"
                     )
-                    border_col = "#10B981" if (self._mode == "source" and info.is_selected) else "#0580AA"
+                    if is_multi:
+                        border_col = "#8B5CF6"
+                    elif self._mode == "source" and info.is_selected:
+                        border_col = "#10B981"
+                    else:
+                        border_col = "#0580AA"
                     frame.setStyleSheet(f"QFrame {{ background: #006E96; border: 2px solid {border_col}; }}")
+                elif is_multi:
+                    lbl_num.setStyleSheet(
+                        "color: #6D28D9; font-family: Tahoma, 'Segoe UI'; font-size: 9px; font-weight: bold; "
+                        "border: none; background: transparent;"
+                    )
+                    lbl_name.setStyleSheet(
+                        "color: #4C1D95; font-family: Tahoma, 'Segoe UI'; font-size: 15px; font-weight: bold; "
+                        "border: none; background: transparent;"
+                    )
+                    bg_col = "#D1FAE5" if info.is_selected else "#EDE9FE"
+                    frame.setStyleSheet(f"QFrame {{ background: {bg_col}; border: 2px solid #7C3AED; }}")
                 elif self._mode == "source" and info.is_selected:
                     lbl_num.setStyleSheet(
                         "color: #047857; font-family: Tahoma, 'Segoe UI'; font-size: 9px; font-weight: bold; "
@@ -479,6 +765,7 @@ class OrganPreviewWidget(QWidget):
             else:
                 for dot in sts_dots:
                     dot.setVisible(False)
+                custom_sts_dot.setVisible(False)
                 lbl_num.setStyleSheet(
                     "color: #B91C1C; font-family: Tahoma, 'Segoe UI'; font-size: 9px; font-weight: bold; "
                     "border: none; background: transparent;"
@@ -492,6 +779,10 @@ class OrganPreviewWidget(QWidget):
                     "border: none; background: transparent;"
                 )
                 frame.setStyleSheet("QFrame { background: #FEE2E2; border: 2px solid #EF4444; }")
+
+        self._refresh_sts_bar()
+        if hasattr(self._props_panel, "set_multi_selected_count"):
+            self._props_panel.set_multi_selected_count(len(self._multi_selected_slots))
 
         prefix = f"{self._set_name} • {header_prefix}" if self._mode == "source" else header_prefix
         self._header_lbl.setText(f"{prefix}: {selected_title}")
@@ -508,3 +799,54 @@ class OrganPreviewWidget(QWidget):
             bank_names=self._bank_names,
             target_pcm_ref_count=self._target_pcm_ref_count,
         )
+
+    def _refresh_sts_bar(self) -> None:
+        is_style = self._current_kind == "style"
+        self._sts_bar_host.setVisible(is_style)
+        if not is_style:
+            return
+
+        info: Optional[PreviewSlotInfo] = None
+        if self._selected_slot is not None:
+            cur_bank = self._current_bank["style"]
+            abs_slot = self._abs_slot(self._selected_slot)
+            entries = self._slots_by_kind.get("style", {}).get((cur_bank, abs_slot), [])
+            if len(entries) == 1:
+                info = entries[0]
+
+        for idx, (sec, btn) in enumerate(zip(STS_SECTIONS, self._sts_bar_btns)):
+            if info is None:
+                btn.setEnabled(False)
+                btn.setChecked(False)
+                btn.setText(f"STS{idx + 1}\n---")
+                btn.setToolTip("")
+                btn.setStyleSheet(
+                    "QPushButton { background: #23272E; color: #6B7280; border: 1px solid #3A3F47; "
+                    "border-radius: 4px; font-family: Tahoma, 'Segoe UI'; font-size: 11px; font-weight: bold; }"
+                )
+                continue
+
+            btn.setEnabled(True)
+            active = sec in info.sts_mask
+            overridden = sec in info.sts_overrides
+            btn.setChecked(active)
+            if overridden:
+                ov_set, ov_bank, ov_slot = info.sts_overrides[sec]
+                raw_name = f"מותאם ({ov_set})"
+                tip = f"{sec} (דרוס): {ov_set} | {ov_bank} #{ov_slot + 1}"
+            else:
+                raw_name = info.sts_names.get(sec, "---") or "---"
+                tip = f"{sec}: {raw_name}"
+            short_name = raw_name if len(raw_name) <= 18 else raw_name[:16] + "…"
+            title = f"STS{idx + 1} ★" if overridden else f"STS{idx + 1}"
+            btn.setText(f"{title}\n{short_name}")
+            btn.setToolTip(tip)
+
+            border_col = "#F59E0B" if overridden else ("#38BDF8" if active else "#4B5563")
+            bg_col = "#006E96" if active else "#2D323B"
+            fg_col = "#FFFFFF" if active else "#9CA3AF"
+            btn.setStyleSheet(
+                f"QPushButton {{ background: {bg_col}; color: {fg_col}; border: 2px solid {border_col}; "
+                "border-radius: 4px; font-family: Tahoma, 'Segoe UI'; font-size: 11px; font-weight: bold; padding: 2px 6px; }"
+                "QPushButton:hover { border-color: #BAE6FD; }"
+            )

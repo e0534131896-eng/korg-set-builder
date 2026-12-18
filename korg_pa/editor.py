@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 import shutil
-from typing import Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
+from typing import Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
 import uuid
 
 from .dependency_graph import SetDependencyGraph
@@ -126,6 +126,7 @@ class ImportStylesOp:
     style_refs: Tuple[Tuple[str, int], ...]
     target_slots: Tuple[Optional[Tuple[str, int]], ...] = ()
     style_sts_masks: Optional[Tuple[Optional[Tuple[str, ...]], ...]] = None
+    style_tempos: Optional[Tuple[Optional[int], ...]] = None
 
 
 @dataclass(frozen=True)
@@ -148,6 +149,7 @@ class ImportPadsOp:
     pad_refs: Tuple[Tuple[str, int], ...]
     target_slots: Tuple[Optional[Tuple[str, int]], ...] = ()
     pad_volumes: Tuple[Optional[int], ...] = ()
+    pad_volume_scales: Tuple[Optional[int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -688,6 +690,7 @@ def commit_edit_session(
     pending_ops: Sequence[EditOperation],
     out_dir: Path | str,
     max_pcm_bytes: int = PA600_MAX_PCM_BYTES,
+    progress_cb: Optional[Callable[[int, int, str], None]] = None,
 ) -> MergeReport:
     """Apply all `pending_ops` atomically, verify the output, and write to `out_dir`.
 
@@ -717,6 +720,20 @@ def commit_edit_session(
         agg_report = MergeReport(output_dir=out_path)
         current_dir: Optional[Path] = None
 
+        def _op_weight(op: EditOperation) -> int:
+            if isinstance(op, ImportStylesOp):
+                return max(1, len(op.style_refs) + 2)
+            if isinstance(op, ImportPerformancesOp):
+                return max(1, len(op.perf_refs) + 2)
+            if isinstance(op, ImportSoundsOp):
+                return max(1, len(op.sound_refs) + 2)
+            if isinstance(op, ImportPadsOp):
+                return max(1, len(op.pad_refs) + 2)
+            return 1
+
+        grand_total = sum(_op_weight(op) for op in import_ops) + (1 if clean_requested else 0) + 1
+        completed_units = 0
+
         if base_path is not None:
             shutil.copytree(base_path, work_a)
             _make_writable_tree(work_a)
@@ -728,6 +745,13 @@ def commit_edit_session(
 
         for imp in import_ops:
             next_dir = work_b if current_dir == work_a else work_a
+            op_units = _op_weight(imp)
+            base_offset = completed_units
+
+            def _sub_cb(cur: int, tot: int, msg: str, _off: int = base_offset) -> None:
+                if progress_cb is not None:
+                    progress_cb(min(_off + cur, grand_total), grand_total, msg)
+
             if isinstance(imp, ImportStylesOp):
                 rep = _merge_core(
                     base_dir=current_dir,
@@ -735,8 +759,10 @@ def commit_edit_session(
                     style_refs=imp.style_refs,
                     style_target_slots=imp.target_slots,
                     style_sts_masks=imp.style_sts_masks,
+                    style_tempos=imp.style_tempos,
                     out_dir=next_dir,
                     max_pcm_bytes=max_pcm_bytes,
+                    progress_cb=_sub_cb if progress_cb is not None else None,
                 )
             elif isinstance(imp, ImportPerformancesOp):
                 rep = _merge_core(
@@ -747,6 +773,7 @@ def commit_edit_session(
                     perf_target_slots=imp.target_slots,
                     out_dir=next_dir,
                     max_pcm_bytes=max_pcm_bytes,
+                    progress_cb=_sub_cb if progress_cb is not None else None,
                 )
             elif isinstance(imp, ImportSoundsOp):
                 rep = _merge_core(
@@ -756,6 +783,7 @@ def commit_edit_session(
                     sound_refs=imp.sound_refs,
                     out_dir=next_dir,
                     max_pcm_bytes=max_pcm_bytes,
+                    progress_cb=_sub_cb if progress_cb is not None else None,
                 )
             else:
                 rep = _merge_core(
@@ -765,9 +793,12 @@ def commit_edit_session(
                     pad_refs=imp.pad_refs,
                     pad_target_slots=imp.target_slots,
                     pad_volumes=imp.pad_volumes,
+                    pad_volume_scales=imp.pad_volume_scales,
                     out_dir=next_dir,
                     max_pcm_bytes=max_pcm_bytes,
+                    progress_cb=_sub_cb if progress_cb is not None else None,
                 )
+            completed_units += op_units
             agg_report.styles_copied += rep.styles_copied
             agg_report.performances_copied += rep.performances_copied
             agg_report.pads_copied += rep.pads_copied
@@ -789,6 +820,8 @@ def commit_edit_session(
             _apply_local_edits(current_dir, local_ops)
 
         if clean_requested:
+            if progress_cb is not None:
+                progress_cb(completed_units, grand_total, "Cleaning unused PCM...")
             next_dir = work_b if current_dir == work_a else work_a
             rep = clean_unused_pcm(
                 src_set=current_dir,
@@ -799,8 +832,11 @@ def commit_edit_session(
             agg_report.final_pcm_count = rep.final_pcm_count
             agg_report.final_pcm_bytes = rep.final_pcm_bytes
             current_dir = next_dir
+            completed_units += 1
 
         # Verify structural integrity of staged .SET before committing
+        if progress_cb is not None:
+            progress_cb(completed_units, grand_total, "Validation: verifying output .SET...")
         verified_g = SetDependencyGraph(current_dir)
         if agg_report.final_pcm_count == 0 and verified_g.pcm_by_id:
             agg_report.final_pcm_count = len(verified_g.pcm_by_id)
@@ -820,6 +856,8 @@ def commit_edit_session(
 
         _safe_rmtree(out_path)
         shutil.move(str(current_dir), str(out_path))
+        if progress_cb is not None:
+            progress_cb(grand_total, grand_total, "Build complete.")
         return agg_report
     finally:
         _safe_rmtree(work_a)

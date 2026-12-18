@@ -20,7 +20,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from .dependency_graph import SetDependencyGraph
 from .kmp import (
@@ -41,7 +41,9 @@ from .performance import (
     parse_sty_midi_tracks,
     remap_performance_chunk,
     remap_sty_midi_chunk,
+    scale_pad_volumes,
     set_pad_track0_volume,
+    set_style_tempo,
     splice_v1_sts_blocks,
 )
 
@@ -342,13 +344,25 @@ def _merge_core(
     pad_refs: Sequence[Tuple[str, int]] = (),
     style_target_slots: Sequence[Optional[Tuple[str, int]]] = (),
     style_sts_masks: Optional[Sequence[Optional[Sequence[str]]]] = None,
+    style_tempos: Optional[Sequence[Optional[int]]] = None,
     perf_target_slots: Sequence[Optional[Tuple[str, int]]] = (),
     pad_target_slots: Sequence[Optional[Tuple[str, int]]] = (),
     pad_volumes: Sequence[Optional[int]] = (),
+    pad_volume_scales: Sequence[Optional[int]] = (),
     sts_overrides: Sequence[Tuple[str, int, str, str, int]] = (),
+    progress_cb: Optional[Callable[[int, int, str], None]] = None,
 ) -> MergeReport:
     """Core implementation shared by Style & Performance export/merge operations."""
     _safe_rmtree(out_dir)
+
+    total_steps = max(1, len(style_refs) + len(perf_refs) + len(sound_refs) + len(pad_refs) + 2)
+    step = 0
+
+    def _emit_progress(msg: str, advance: int = 1) -> None:
+        nonlocal step
+        step += advance
+        if progress_cb is not None:
+            progress_cb(min(step, total_steps), total_steps, msg)
 
     report = MergeReport(output_dir=out_dir)
     donor_g = SetDependencyGraph(donor_dir)
@@ -691,6 +705,13 @@ def _merge_core(
         patched_sts_raw = remap_performance_chunk(
             sts_raw, sts_item.chunk_tag, donor_sound_slot_map, exclude_sections=excluded_sections
         )
+        tempo_override = (
+            style_tempos[idx_s]
+            if style_tempos is not None and idx_s < len(style_tempos)
+            else None
+        )
+        if tempo_override is not None:
+            patched_sts_raw = set_style_tempo(patched_sts_raw, tempo_override)
         patched_sts_payload = _compress_if_needed(patched_sts_raw, sts_item.chunk_tag)
 
         tgt_hint = style_target_slots[idx_s] if idx_s < len(style_target_slots) else None
@@ -711,6 +732,7 @@ def _merge_core(
         )
         style_banks[tgt_sty_fname][tgt_sty_slot] = (new_sty_item, new_sts_item)
         report.styles_copied += 1
+        _emit_progress(f"Styles: {idx_s + 1}/{len(style_refs)} ({st_perf.name})")
 
     # Load existing target PERFORM banks if any perf_refs were requested
     perf_banks: Dict[str, Dict[int, KorfBuildItem]] = {}
@@ -734,7 +756,7 @@ def _merge_core(
             (p.source_file.upper(), p.slot_index): p for p in donor_g.performances
         }
 
-        for req_fname, req_slot in perf_refs:
+        for idx_p, (req_fname, req_slot) in enumerate(perf_refs):
             perf_info = donor_perfs_by_key.get((req_fname.upper(), req_slot))
             if perf_info is None:
                 raise MergeError(
@@ -771,10 +793,12 @@ def _merge_core(
             )
             perf_banks[tgt_prf_fname][tgt_prf_slot] = new_prf_item
             report.performances_copied += 1
+            _emit_progress(f"Performances: {idx_p + 1}/{len(perf_refs)} ({perf_info.name})")
 
     # Import standalone requested User Sounds & Drum Kits
-    for req_bank, req_slot in sound_refs:
+    for idx_snd, (req_bank, req_slot) in enumerate(sound_refs):
         _import_donor_sound(req_bank.upper(), req_slot)
+        _emit_progress(f"Sounds/DKs: {idx_snd + 1}/{len(sound_refs)}")
 
     # Load & import requested Pads (PAD/USER01..10.PAD, 32 slots per bank)
     pad_banks: Dict[str, Dict[int, KorfBuildItem]] = {}
@@ -819,6 +843,9 @@ def _merge_core(
             vol_override = pad_volumes[idx_p] if idx_p < len(pad_volumes) else None
             if vol_override is not None:
                 patched_pad_raw = set_pad_track0_volume(patched_pad_raw, vol_override)
+            vol_scale = pad_volume_scales[idx_p] if idx_p < len(pad_volume_scales) else None
+            if vol_scale is not None and vol_scale != 100:
+                patched_pad_raw = scale_pad_volumes(patched_pad_raw, vol_scale)
 
             patched_payload = (
                 _compress_if_needed(patched_pad_raw, raw_pad.chunk_tag)
@@ -833,6 +860,7 @@ def _merge_core(
                 raw_pad, bank_id=tgt_bank_id, slot_index=tgt_slot, payload=patched_payload
             )
             report.pads_copied += 1
+            _emit_progress(f"Pads: {idx_p + 1}/{len(pad_refs)} ({raw_pad.name})")
 
     # Write updated PAD/*.PAD banks
     for fname, slot_map in pad_banks.items():
@@ -905,6 +933,7 @@ def _merge_core(
         _write_bytes(out_dir / "PERFORM" / fname, build_korf_bytes(ordered))
 
     # Write updated MULTISMP/RAM.KMP and PCM/RAM01..xx.PCM (enforcing 96 MiB cap!)
+    _emit_progress("Writing Style, Performance, Pad & Sound banks...")
     new_kmp = MultiSamplesData(
         version=3,
         samples=kmp_samples,
@@ -913,6 +942,7 @@ def _merge_core(
         multisamples=kmp_ms,
     )
     _write_kmp_file(out_dir / "MULTISMP/RAM.KMP", new_kmp)
+    _emit_progress("Packing PCM samples...")
     total_pcm_disk = _write_pcm_dir(out_dir / "PCM", pcm_list, max_bytes=max_pcm_bytes)
 
     report.final_pcm_count = len(pcm_list)

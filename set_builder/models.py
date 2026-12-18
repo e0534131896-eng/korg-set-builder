@@ -51,6 +51,7 @@ class SectionDeps:
     sound_keys: Set[Tuple[str, int, int]] = field(default_factory=set)
     dk_keys: Set[Tuple[str, int, int]] = field(default_factory=set)
     sound_names: List[str] = field(default_factory=list)
+    sound_sizes: Dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -71,6 +72,7 @@ class BuilderItem:
     section_deps: Dict[str, SectionDeps] = field(default_factory=dict)
     format_name: str = ""
     sts_names: Dict[str, str] = field(default_factory=dict)
+    tempo: Optional[int] = None
 
     def deps_for_sts(
         self,
@@ -104,6 +106,8 @@ class SelectedEntry:
     sts_mask: Tuple[str, ...] = STS_SECTIONS
     custom_name: Optional[str] = None
     sts_overrides: Dict[str, Tuple[str, str, int]] = field(default_factory=dict)
+    tempo_override: Optional[int] = None
+    pad_volume_pct: int = 100
 
     def effective_name(self) -> str:
         return self.custom_name if self.custom_name else self.item.name
@@ -165,6 +169,7 @@ def _resolve_perf_sections(
                 h, sz = entry
                 cached_pcm[h] = sz
             sound_pcm_cache[snd_key] = cached_pcm
+        sd.sound_sizes[snd.name] = sum(cached_pcm.values())
         sd.pcm_hashes.update(cached_pcm)
         all_pcm.update(cached_pcm)
 
@@ -219,6 +224,7 @@ def load_set_items(
                 section_deps=sec_deps,
                 format_name=st.format_name,
                 sts_names=dict(st.sts_names),
+                tempo=getattr(st, "tempo", None),
             )
         )
 

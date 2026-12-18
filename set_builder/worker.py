@@ -61,6 +61,7 @@ class LoadSetWorker(QThread):
 
 
 class BuildWorker(QThread):
+    progress_changed = pyqtSignal(int, int, str)
     finished_report = pyqtSignal(bool, str)
 
     def __init__(
@@ -76,6 +77,8 @@ class BuildWorker(QThread):
         pad_renames: Optional[List[Tuple[str, int, str]]] = None,
         target_bank_names: Optional[Dict[str, str]] = None,
         sts_overrides_by_perf_set: Optional[Dict[str, List[Tuple[str, int, str, str, int]]]] = None,
+        style_tempos: Optional[Dict[str, List[Optional[int]]]] = None,
+        pad_volume_scales: Optional[Dict[str, List[Optional[int]]]] = None,
     ) -> None:
         super().__init__()
         self._out_dir = out_dir
@@ -89,6 +92,8 @@ class BuildWorker(QThread):
         self._pad_renames = pad_renames or []
         self._target_bank_names = target_bank_names or {}
         self._sts_overrides_by_perf_set = sts_overrides_by_perf_set or {}
+        self._style_tempos = style_tempos or {}
+        self._pad_volume_scales = pad_volume_scales or {}
 
     def run(self) -> None:
         buf = io.StringIO()
@@ -98,12 +103,14 @@ class BuildWorker(QThread):
             for sn, (src_refs, dst_refs) in self._style_ops.items():
                 if src_refs:
                     masks = self._style_sts_masks.get(sn)
+                    tempos = self._style_tempos.get(sn)
                     pending_ops.append(
                         ImportStylesOp(
                             donor_dir=self._source_map[sn],
                             style_refs=tuple(src_refs),
                             target_slots=tuple(dst_refs),
                             style_sts_masks=tuple(masks) if masks else None,
+                            style_tempos=tuple(tempos) if tempos else None,
                         )
                     )
             for sn, (src_refs, dst_refs) in self._perf_ops.items():
@@ -117,12 +124,14 @@ class BuildWorker(QThread):
                     )
             for sn, (src_refs, dst_refs, vols) in self._pad_ops.items():
                 if src_refs:
+                    scales = self._pad_volume_scales.get(sn)
                     pending_ops.append(
                         ImportPadsOp(
                             donor_dir=self._source_map[sn],
                             pad_refs=tuple(src_refs),
                             target_slots=tuple(dst_refs),
                             pad_volumes=tuple(vols),
+                            pad_volume_scales=tuple(scales) if scales else (),
                         )
                     )
 
@@ -133,12 +142,24 @@ class BuildWorker(QThread):
             for bf, sl, nm in self._pad_renames:
                 pending_ops.append(RenamePadOp(bf, sl, nm))
 
-            report = commit_edit_session(base_dir=None, pending_ops=pending_ops, out_dir=self._out_dir)
+            def _on_progress(cur: int, total: int, msg: str) -> None:
+                scaled = int(85 * cur / max(1, total))
+                self.progress_changed.emit(scaled, 100, msg)
+
+            report = commit_edit_session(
+                base_dir=None,
+                pending_ops=pending_ops,
+                out_dir=self._out_dir,
+                progress_cb=_on_progress,
+            )
+            self.progress_changed.emit(88, 100, "מעדכן הגדרות STS ושמות בנקים...")
             for perf_sn, ov_list in self._sts_overrides_by_perf_set.items():
                 if ov_list:
                     apply_style_sts_overrides(report.output_dir, self._source_map[perf_sn], ov_list)
             if self._target_bank_names:
                 write_favorite_bank_names(report.output_dir, self._target_bank_names)
+
+            self.progress_changed.emit(93, 100, "מאמת את תקינות הסט שנבנה...")
             sys.stdout = buf
             ok = verify_built_set(
                 report.output_dir,
@@ -150,7 +171,21 @@ class BuildWorker(QThread):
                 perf_ops=self._perf_ops,
             )
             sys.stdout = old_stdout
-            self.finished_report.emit(ok, buf.getvalue())
+            n_styles = sum(len(v[0]) for v in self._style_ops.values())
+            n_perfs = sum(len(v[0]) for v in self._perf_ops.values())
+            n_pads = sum(len(v[0]) for v in self._pad_ops.values())
+            if ok:
+                summary = (
+                    f"הסט נבנה ואומת בהצלחה!\n\n"
+                    f"נתיב היעד: {report.output_dir}\n"
+                    f"מקצבים: {n_styles} | צלילים (Perf): {n_perfs} | פאדים: {n_pads}"
+                )
+            else:
+                summary = (
+                    f"הבנייה הסתיימה אך אימות הסט נכשל:\n\n{buf.getvalue().strip()}"
+                )
+            self.progress_changed.emit(100, 100, "הבנייה והאימות הושלמו!" if ok else "אימות הסט נכשל")
+            self.finished_report.emit(ok, summary)
         except Exception as exc:
             sys.stdout = old_stdout
-            self.finished_report.emit(False, f"{buf.getvalue()}\nERROR: {exc}")
+            self.finished_report.emit(False, f"שגיאה בבניית הסט: {exc}")

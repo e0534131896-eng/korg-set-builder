@@ -96,6 +96,7 @@ class PerformanceInfo:
     is_style_perf: bool
     tracks: List[TrackSoundRef] = field(default_factory=list)
     sts_names: Dict[str, str] = field(default_factory=dict)
+    tempo: Optional[int] = None
 
     def user_sound_refs(self) -> List[TrackSoundRef]:
         return [t for t in self.tracks if t.pcs.is_user_resource]
@@ -218,6 +219,88 @@ def _walk_v1_chunks(
         raise PerformanceParseError(f"V1 trailing bytes in section {section}: {pos} != {end}")
 
 
+def _extract_v0_tempo(raw: bytes) -> Optional[int]:
+    pos = 0
+    while pos + 8 <= len(raw):
+        cid, clen = struct.unpack_from(">II", raw, pos)
+        cstart = pos + 8
+        cend = cstart + clen
+        if cend > len(raw):
+            return None
+        if cid in (0x00000008, 0x00010008):
+            if clen >= 18:
+                bpm = raw[cstart + 17]
+                return bpm if 30 <= bpm <= 250 else None
+            return None
+        pos = cend
+    return None
+
+
+def _extract_v1_tempo(raw: bytes) -> Optional[int]:
+    def _walk(start: int, end: int) -> Optional[int]:
+        pos = start
+        while pos + 8 <= end:
+            cid, clen = struct.unpack_from(">II", raw, pos)
+            cstart = pos + 8
+            cend = cstart + clen
+            if cend > end:
+                return None
+            if cid == 0x04000108:
+                if clen >= 8:
+                    bpm = raw[cstart + 7]
+                    return bpm if 30 <= bpm <= 250 else None
+                return None
+            if not (cid & 0x08):
+                res = _walk(cstart, cend)
+                if res is not None:
+                    return res
+            pos = cend
+        return None
+
+    return _walk(0, len(raw))
+
+
+def set_style_tempo(raw: bytes, bpm: int) -> bytes:
+    """Return a copy of a decompressed Style 0x07 chunk with Tempo BPM patched (clamped 30..250)."""
+    clamped = max(30, min(250, int(bpm)))
+    buf = bytearray(raw)
+
+    def _patch_v1(start: int, end: int) -> bool:
+        pos = start
+        while pos + 8 <= end:
+            cid, clen = struct.unpack_from(">II", buf, pos)
+            cstart = pos + 8
+            cend = cstart + clen
+            if cend > end:
+                return False
+            if cid == 0x04000108:
+                if clen >= 8:
+                    buf[cstart + 7] = clamped
+                    return True
+                return False
+            if not (cid & 0x08):
+                if _patch_v1(cstart, cend):
+                    return True
+            pos = cend
+        return False
+
+    if not _patch_v1(0, len(buf)):
+        pos = 0
+        while pos + 8 <= len(buf):
+            cid, clen = struct.unpack_from(">II", buf, pos)
+            cstart = pos + 8
+            cend = cstart + clen
+            if cend > len(buf):
+                break
+            if cid in (0x00000008, 0x00010008):
+                if clen >= 18:
+                    buf[cstart + 17] = clamped
+                break
+            pos = cend
+
+    return bytes(buf)
+
+
 def parse_performance_chunk(
     raw: bytes,
     tag: bytes,
@@ -229,11 +312,16 @@ def parse_performance_chunk(
 ) -> PerformanceInfo:
     key = (tag[0], tag[1], tag[2])
     sts_names: Dict[str, str] = {}
+    tempo: Optional[int] = None
     if key == (0x09, 0x00, 0x02):
         tracks = _parse_v0(raw, is_v03=False, is_style_perf=is_style_perf)
+        if is_style_perf:
+            tempo = _extract_v0_tempo(raw)
         fmt = "PerfV0.2"
     elif key == (0x09, 0x00, 0x03):
         tracks = _parse_v0(raw, is_v03=True, is_style_perf=is_style_perf)
+        if is_style_perf:
+            tempo = _extract_v0_tempo(raw)
         fmt = "PerfV0.3"
     elif key == (0x09, 0x01, 0x00):
         tracks = []
@@ -253,6 +341,7 @@ def parse_performance_chunk(
             for k_sec, k_nm in raw_sts_names.items():
                 idx = int(k_sec.split("_")[1])
                 sts_names[f"STS{idx + 1}"] = k_nm
+            tempo = _extract_v1_tempo(raw)
         tracks = fixed_tracks
         fmt = "PerfV1.0"
     else:
@@ -267,6 +356,7 @@ def parse_performance_chunk(
         is_style_perf=is_style_perf,
         tracks=tracks,
         sts_names=sts_names,
+        tempo=tempo,
     )
 
 
@@ -538,6 +628,23 @@ def set_pad_track0_volume(raw: bytes, volume: int) -> bytes:
 
     def _on_chunk(cstart: int) -> None:
         buf[cstart] = clamped
+
+    _walk_sty_midi_02000308(buf, _on_chunk)
+    return bytes(buf)
+
+
+def scale_pad_volumes(raw: bytes, scale_pct: int) -> bytes:
+    """Return a copy of a decompressed PAD 0x09 chunk with non-zero track volumes scaled by `scale_pct`%."""
+    factor = max(0.0, float(scale_pct)) / 100.0
+    buf = bytearray(raw)
+
+    def _on_chunk(cstart: int) -> None:
+        for t in range(8):
+            off = cstart + t * 6
+            vol = buf[off]
+            if vol > 0:
+                scaled = int(round(vol * factor))
+                buf[off] = max(1, min(127, scaled))
 
     _walk_sty_midi_02000308(buf, _on_chunk)
     return bytes(buf)

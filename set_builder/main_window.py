@@ -7,14 +7,17 @@ from pathlib import Path
 import sys
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from PyQt6.QtCore import Qt, qInstallMessageHandler
-from PyQt6.QtGui import QAction, QCloseEvent, QIcon
+from PyQt6.QtCore import Qt, QTimer, qInstallMessageHandler
+from PyQt6.QtGui import QAction, QCloseEvent, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
+    QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -39,7 +42,8 @@ from .models import (
     load_set_items,
 )
 from .organ_preview import KindSlotsMap, OrganPreviewWidget, PreviewSlotInfo
-from .project_io import load_builder_project, save_builder_project
+from .project_io import load_builder_project, parse_source_sts_pref_key, save_builder_project
+from .set_browser_dialog import SetBrowserDialog
 from .theme import STUDIO_QSS, loading_bar_qss, ram_bar_qss
 from .worker import BuildWorker, LoadSetWorker
 
@@ -47,7 +51,13 @@ DEFAULT_OUT_SET = DEFAULT_SETS_ROOT / "סופי.SET"
 
 
 class SetBuilderMvpWindow(QMainWindow):
-    def __init__(self) -> None:
+    DEFAULT_AUTOSAVE_PATH = Path.home() / ".korg_set_builder" / "autosave_recovery.korgproj"
+
+    def __init__(
+        self,
+        autosave_path: Optional[Path] = None,
+        enable_autosave: bool = True,
+    ) -> None:
         super().__init__()
         self.setWindowTitle("Korg Pa600 Set Builder — MVP")
         icon_path = Path(__file__).resolve().parent / "assets" / "app_icon.ico"
@@ -61,20 +71,30 @@ class SetBuilderMvpWindow(QMainWindow):
         self._source_items: Dict[str, Dict[str, List[BuilderItem]]] = {}
         self._source_previews: Dict[str, OrganPreviewWidget] = {}
         self._selections: Dict[Tuple[str, str, int], SelectedEntry] = {}
+        self._source_sts_prefs: Dict[Tuple[str, str, int], Tuple[str, ...]] = {}
         self._target_bank_names: Dict[str, str] = {}
         self._target_entry_keys: List[Tuple[str, str, int]] = []
 
         self._worker: Optional[BuildWorker] = None
+        self._export_dialog: Optional[SetBrowserDialog] = None
         self._load_worker: Optional[LoadSetWorker] = None
         self._pending_load_queue: List[Tuple[Path, str]] = []
         self._post_load_callback: Optional[Callable[[], None]] = None
         self._dirty = False
         self._suppress_dirty = False
         self._project_path: Optional[Path] = None
+        self._enable_autosave = enable_autosave
+        self._autosave_path = autosave_path or self.DEFAULT_AUTOSAVE_PATH
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setSingleShot(True)
+        self._autosave_timer.setInterval(1200)
+        self._autosave_timer.timeout.connect(self._write_autosave)
 
         self._init_ui()
         self._update_window_title()
         self._recalculate_stats()
+        if self._enable_autosave and self._autosave_path.is_file():
+            QTimer.singleShot(0, self._check_autosave_recovery)
 
     def _update_window_title(self) -> None:
         base = "Korg Pa600 Set Builder — MVP"
@@ -90,6 +110,49 @@ class SetBuilderMvpWindow(QMainWindow):
         if self._dirty != dirty:
             self._dirty = dirty
             self._update_window_title()
+        if dirty and self._enable_autosave:
+            self._autosave_timer.start()
+
+    def _write_autosave(self) -> None:
+        if not self._enable_autosave or not self._dirty:
+            return
+        try:
+            self._autosave_path.parent.mkdir(parents=True, exist_ok=True)
+            save_builder_project(
+                path=self._autosave_path,
+                source_dirs=self._source_dirs,
+                selections=self._selections,
+                target_bank_names=self._target_bank_names,
+                auto_relocate_perfs=self._chk_auto_relocate_perfs.isChecked(),
+                auto_relocate_pads=self._chk_auto_relocate_pads.isChecked(),
+                source_sts_prefs=self._source_sts_prefs,
+            )
+        except OSError:
+            pass
+
+    def _clear_autosave(self) -> None:
+        self._autosave_timer.stop()
+        try:
+            if self._autosave_path.is_file():
+                self._autosave_path.unlink()
+        except OSError:
+            pass
+
+    def _check_autosave_recovery(self) -> None:
+        if not self._autosave_path.is_file():
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("שחזור נתונים מהפעלה קודמת")
+        box.setText("נמצאו נתוני עבודה מהפעלה קודמת שנסגרה באופן לא צפוי.\nהאם לשחזר את העבודה?")
+        box.setIcon(QMessageBox.Icon.Question)
+        btn_restore = box.addButton("שחזר עבודה", QMessageBox.ButtonRole.AcceptRole)
+        btn_discard = box.addButton("מחק והתחל נקי", QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(btn_restore)
+        box.exec()
+        if box.clickedButton() == btn_restore:
+            self.load_project_file(self._autosave_path, async_load=True, is_recovery=True)
+        else:
+            self._clear_autosave()
 
     def _init_ui(self) -> None:
         self.setStyleSheet(STUDIO_QSS)
@@ -124,11 +187,11 @@ class SetBuilderMvpWindow(QMainWindow):
         opts_menu = QMenu(self._btn_options)
         self._chk_auto_relocate_perfs = QAction("שבץ \u2066Performances\u2069 מתנגשים אוטומטית במקום פנוי", self)
         self._chk_auto_relocate_perfs.setCheckable(True)
-        self._chk_auto_relocate_perfs.setChecked(True)
+        self._chk_auto_relocate_perfs.setChecked(False)
         self._chk_auto_relocate_perfs.toggled.connect(self._on_relocate_toggled)
         self._chk_auto_relocate_pads = QAction("שבץ פאדים מתנגשים אוטומטית במקום פנוי", self)
         self._chk_auto_relocate_pads.setCheckable(True)
-        self._chk_auto_relocate_pads.setChecked(True)
+        self._chk_auto_relocate_pads.setChecked(False)
         self._chk_auto_relocate_pads.toggled.connect(self._on_relocate_toggled)
         opts_menu.addAction(self._chk_auto_relocate_perfs)
         opts_menu.addAction(self._chk_auto_relocate_pads)
@@ -151,11 +214,13 @@ class SetBuilderMvpWindow(QMainWindow):
         meta_row.setSpacing(10)
         self._stats_lbl = QLabel()
         self._stats_lbl.setStyleSheet("color: #9CA3AF; font-size: 11px;")
-        self._collision_lbl = QLabel()
-        self._collision_lbl.setStyleSheet("font-size: 11px; font-weight: 700;")
+        self._collision_btn = QToolButton()
+        self._collision_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._collision_btn.setAutoRaise(True)
+        self._collision_btn.setStyleSheet("font-size: 11px; font-weight: 700; border: none; padding: 0 4px;")
         meta_row.addWidget(self._stats_lbl)
         meta_row.addStretch()
-        meta_row.addWidget(self._collision_lbl)
+        meta_row.addWidget(self._collision_btn)
 
         center_lay.addWidget(self._ram_bar)
         center_lay.addLayout(meta_row)
@@ -195,11 +260,56 @@ class SetBuilderMvpWindow(QMainWindow):
         self._loading_strip.setVisible(False)
         ws_lay.addWidget(self._loading_strip)
 
+        self._build_progress = QProgressBar()
+        self._build_progress.setRange(0, 100)
+        self._build_progress.setMinimumHeight(18)
+        self._build_progress.setStyleSheet(loading_bar_qss())
+        self._build_progress.setVisible(False)
+        ws_lay.addWidget(self._build_progress)
+
         self._tabs = QTabWidget()
+
+        search_corner = QWidget()
+        search_lay = QHBoxLayout(search_corner)
+        search_lay.setContentsMargins(6, 2, 6, 4)
+        search_lay.setSpacing(6)
+        self._search_edit = QLineEdit()
+        self._search_edit.setPlaceholderText("חיפוש מקצב / צליל / פאד (Ctrl+F)...")
+        self._search_edit.setClearButtonEnabled(True)
+        self._search_edit.setMinimumWidth(210)
+        self._search_edit.setMaximumWidth(270)
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(250)
+        self._search_timer.timeout.connect(self._on_search_triggered)
+        self._search_edit.textChanged.connect(self._on_search_text_changed)
+        self._search_edit.returnPressed.connect(self._on_search_triggered)
+        self._search_btn = QPushButton("חפש")
+        self._search_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._search_btn.setToolTip("הצג תוצאות חיפוש (Enter)")
+        self._search_btn.clicked.connect(self._on_search_triggered)
+        self._search_scope_combo = QComboBox()
+        self._search_scope_combo.addItem("חפש ב: כל הסטים", True)
+        self._search_scope_combo.addItem("חפש ב: הטאב הנוכחי", False)
+        self._search_scope_combo.setToolTip("טווח החיפוש")
+        search_lay.addWidget(self._search_edit)
+        search_lay.addWidget(self._search_btn)
+        search_lay.addWidget(self._search_scope_combo)
+        self._tabs.setCornerWidget(search_corner, Qt.Corner.TopRightCorner)
+
+        search_sc = QShortcut(QKeySequence("Ctrl+F"), self)
+        search_sc.activated.connect(lambda: (self._search_edit.setFocus(), self._search_edit.selectAll()))
         self._organ_preview = OrganPreviewWidget(mode="target")
         self._organ_preview.item_renamed.connect(self._on_target_item_renamed)
         self._organ_preview.item_removed.connect(self._on_target_item_removed)
         self._organ_preview.bank_removed.connect(self._on_target_bank_removed)
+        self._organ_preview.target_page_removed.connect(self._on_target_page_removed)
+        self._organ_preview.target_slots_swapped.connect(self._on_target_slots_swapped)
+        self._organ_preview.target_item_moved.connect(self._on_target_item_moved)
+        self._organ_preview.target_pad_volume_changed.connect(self._on_target_pad_volume_changed)
+        self._organ_preview.target_tempo_changed.connect(self._on_target_tempo_changed)
+        self._organ_preview.target_tempo_reset.connect(self._on_target_tempo_reset)
+        self._organ_preview.target_batch_tempo_applied.connect(self._on_target_batch_tempo_applied)
         self._organ_preview.bank_name_changed.connect(self._on_target_bank_name_changed)
         self._organ_preview.target_item_sts_changed.connect(self._on_target_item_sts_changed)
         self._organ_preview.target_item_sts_override_changed.connect(self._on_target_item_sts_override_changed)
@@ -270,11 +380,18 @@ class SetBuilderMvpWindow(QMainWindow):
         self._source_items[sn] = {"style": styles, "perf": perfs, "pad": pads}
 
         src_widget = OrganPreviewWidget(mode="source", set_name=sn)
-        src_widget.source_bank_action.connect(
-            lambda kind, sb, db, add, s=sn: self._on_source_bank_action(s, kind, sb, db, add)
+        src_widget.source_bank_sts_action.connect(
+            lambda kind, sb, db, bmask, add, s=sn: self._on_source_bank_action(s, kind, sb, db, add, bmask)
         )
-        src_widget.source_page_action.connect(
-            lambda kind, sb, sp, db, dp, add, s=sn: self._on_source_page_action(s, kind, sb, sp, db, dp, add)
+        src_widget.source_page_sts_action.connect(
+            lambda kind, sb, sp, db, dp, bmask, add, s=sn: self._on_source_page_action(
+                s, kind, sb, sp, db, dp, add, bmask
+            )
+        )
+        src_widget.source_multi_action.connect(
+            lambda kind, idxs, db, dp, mode="fill_free", s=sn: self._on_source_multi_action(
+                s, kind, idxs, db, dp, mode
+            )
         )
         src_widget.source_item_action.connect(
             lambda kind, idx, db, dsl, mask, add, s=sn: self._on_source_item_action(s, kind, idx, db, dsl, mask, add)
@@ -310,7 +427,37 @@ class SetBuilderMvpWindow(QMainWindow):
     def _on_relocate_toggled(self) -> None:
         self._commit_ui_change()
 
-    def _on_source_bank_action(self, sn: str, kind: str, src_bank: str, dst_bank: str, add: bool) -> None:
+    def _effective_batch_sts_mask(
+        self,
+        key: Tuple[str, str, int],
+        batch_sts_mask: Optional[Tuple[str, ...]],
+        prev: Optional[SelectedEntry],
+    ) -> Tuple[str, ...]:
+        if key[1] != "style":
+            return STS_SECTIONS
+        pref = self._source_sts_prefs.get(key)
+        if batch_sts_mask is not None:
+            if len(batch_sts_mask) < 4:
+                base = pref if pref is not None else (prev.sts_mask if prev else None)
+                if base is not None:
+                    return tuple(s for s in base if s in batch_sts_mask)
+                return tuple(batch_sts_mask)
+            if pref is not None:
+                return pref
+            return prev.sts_mask if prev else STS_SECTIONS
+        if pref is not None:
+            return pref
+        return prev.sts_mask if prev else STS_SECTIONS
+
+    def _on_source_bank_action(
+        self,
+        sn: str,
+        kind: str,
+        src_bank: str,
+        dst_bank: str,
+        add: bool,
+        batch_sts_mask: Optional[Tuple[str, ...]] = None,
+    ) -> None:
         items = self._source_items.get(sn, {}).get(kind, [])
         src_bf, dst_bf = src_bank.upper(), dst_bank.upper()
         for idx, it in enumerate(items):
@@ -322,8 +469,11 @@ class SetBuilderMvpWindow(QMainWindow):
                         item=it,
                         dst_bank=dst_bf,
                         dst_slot=it.slot_index,
-                        sts_mask=prev.sts_mask if prev else STS_SECTIONS,
+                        sts_mask=self._effective_batch_sts_mask(key, batch_sts_mask, prev),
                         custom_name=prev.custom_name if prev else None,
+                        sts_overrides=dict(prev.sts_overrides) if prev else {},
+                        tempo_override=prev.tempo_override if prev else None,
+                        pad_volume_pct=prev.pad_volume_pct if prev else 100,
                     )
                 else:
                     self._selections.pop(key, None)
@@ -335,7 +485,15 @@ class SetBuilderMvpWindow(QMainWindow):
         self._commit_ui_change()
 
     def _on_source_page_action(
-        self, sn: str, kind: str, src_bank: str, src_page: int, dst_bank: str, dst_page: int, add: bool
+        self,
+        sn: str,
+        kind: str,
+        src_bank: str,
+        src_page: int,
+        dst_bank: str,
+        dst_page: int,
+        add: bool,
+        batch_sts_mask: Optional[Tuple[str, ...]] = None,
     ) -> None:
         items = self._source_items.get(sn, {}).get(kind, [])
         src_bf, dst_bf = src_bank.upper(), dst_bank.upper()
@@ -350,12 +508,120 @@ class SetBuilderMvpWindow(QMainWindow):
                         item=it,
                         dst_bank=dst_bf,
                         dst_slot=dst_slot,
-                        sts_mask=prev.sts_mask if prev else STS_SECTIONS,
+                        sts_mask=self._effective_batch_sts_mask(key, batch_sts_mask, prev),
                         custom_name=prev.custom_name if prev else None,
+                        sts_overrides=dict(prev.sts_overrides) if prev else {},
+                        tempo_override=prev.tempo_override if prev else None,
+                        pad_volume_pct=prev.pad_volume_pct if prev else 100,
                     )
                 else:
                     self._selections.pop(key, None)
         self._commit_ui_change()
+
+    def _on_source_multi_action(
+        self,
+        sn: str,
+        kind: str,
+        item_indices: List[int],
+        dst_bank: str,
+        dst_page: int,
+        placement_mode: str = "fill_free",
+    ) -> None:
+        items = self._source_items.get(sn, {}).get(kind, [])
+        if not items or not item_indices:
+            return
+        dst_bf = dst_bank.upper()
+        resolved_dsts, _ = self._resolve_final_slots()
+        occupied_in_bank = {
+            sl
+            for k, (bf, sl) in resolved_dsts.items()
+            if k[1] == kind and bf.upper() == dst_bf
+        }
+        slots_per_bank = 32 if kind == "pad" else 40
+        p_lo, p_hi = dst_page * 8, dst_page * 8 + 8
+
+        if placement_mode == "keep_pos":
+            planned: List[Tuple[int, object, int]] = []
+            batch_used: Set[int] = set()
+            conflicts: List[str] = []
+            for idx in item_indices:
+                if not (0 <= idx < len(items)):
+                    continue
+                it = items[idx]
+                target_slot = p_lo + (it.slot_index % 8)
+                key = (sn, kind, idx)
+                prev = self._selections.get(key)
+                same_existing = (
+                    prev is not None
+                    and prev.dst_bank.upper() == dst_bf
+                    and prev.dst_slot == target_slot
+                )
+                if (target_slot in occupied_in_bank and not same_existing) or target_slot in batch_used:
+                    conflicts.append(f"{it.name} → P{dst_page + 1}#{(target_slot % 8) + 1}")
+                else:
+                    batch_used.add(target_slot)
+                    planned.append((idx, it, target_slot))
+            if conflicts:
+                QMessageBox.warning(
+                    self,
+                    "התנגשות במיקום היעד",
+                    "לא ניתן לשבץ במיקום היחסי בעמוד כי חלק מהמשבצות כבר תפוסות:\n"
+                    + "\n".join(conflicts[:8]),
+                )
+                return
+            changed = False
+            for idx, it, target_slot in planned:
+                key = (sn, kind, idx)
+                prev = self._selections.get(key)
+                self._selections[key] = SelectedEntry(
+                    item=it,
+                    dst_bank=dst_bf,
+                    dst_slot=target_slot,
+                    sts_mask=self._effective_batch_sts_mask(key, None, prev),
+                    custom_name=prev.custom_name if prev else None,
+                    sts_overrides=dict(prev.sts_overrides) if prev else {},
+                    tempo_override=prev.tempo_override if prev else None,
+                    pad_volume_pct=prev.pad_volume_pct if prev else 100,
+                )
+                changed = True
+            src_widget = self._source_previews.get(sn)
+            if src_widget is not None:
+                src_widget.clear_multi_selection()
+            if changed:
+                self._commit_ui_change()
+            return
+
+        changed = False
+        for idx in item_indices:
+            if not (0 <= idx < len(items)):
+                continue
+            it = items[idx]
+            key = (sn, kind, idx)
+            target_slot = next(
+                (sl for sl in range(p_lo, slots_per_bank) if sl not in occupied_in_bank),
+                next(
+                    (sl for sl in range(slots_per_bank) if sl not in occupied_in_bank),
+                    p_lo + (it.slot_index % 8),
+                ),
+            )
+            occupied_in_bank.add(target_slot)
+            prev = self._selections.get(key)
+            self._selections[key] = SelectedEntry(
+                item=it,
+                dst_bank=dst_bf,
+                dst_slot=target_slot,
+                sts_mask=self._effective_batch_sts_mask(key, None, prev),
+                custom_name=prev.custom_name if prev else None,
+                sts_overrides=dict(prev.sts_overrides) if prev else {},
+                tempo_override=prev.tempo_override if prev else None,
+                pad_volume_pct=prev.pad_volume_pct if prev else 100,
+            )
+            changed = True
+        src_widget = self._source_previews.get(sn)
+        if src_widget is not None:
+            src_widget.clear_multi_selection()
+        if changed:
+            self._commit_ui_change()
 
     def _on_source_item_action(
         self,
@@ -373,12 +639,18 @@ class SetBuilderMvpWindow(QMainWindow):
         key = (sn, kind, item_idx)
         if add:
             prev = self._selections.get(key)
+            eff_mask = sts_mask if kind == "style" else STS_SECTIONS
+            if kind == "style":
+                self._source_sts_prefs[key] = tuple(eff_mask)
             self._selections[key] = SelectedEntry(
                 item=items[item_idx],
                 dst_bank=dst_bank.upper(),
                 dst_slot=dst_slot,
-                sts_mask=sts_mask if kind == "style" else STS_SECTIONS,
+                sts_mask=eff_mask,
                 custom_name=prev.custom_name if prev else None,
+                sts_overrides=dict(prev.sts_overrides) if prev else {},
+                tempo_override=prev.tempo_override if prev else None,
+                pad_volume_pct=prev.pad_volume_pct if prev else 100,
             )
         else:
             self._selections.pop(key, None)
@@ -386,10 +658,12 @@ class SetBuilderMvpWindow(QMainWindow):
 
     def _on_source_item_sts_changed(self, sn: str, _kind: str, item_idx: int, sts_mask: Tuple[str, ...]) -> None:
         key = (sn, "style", item_idx)
+        norm_mask = tuple(sts_mask)
+        self._source_sts_prefs[key] = norm_mask
         entry = self._selections.get(key)
         if entry is not None:
-            entry.sts_mask = sts_mask
-            self._commit_ui_change()
+            entry.sts_mask = norm_mask
+        self._commit_ui_change()
 
     def _on_source_item_sts_override_changed(
         self,
@@ -430,9 +704,117 @@ class SetBuilderMvpWindow(QMainWindow):
             for key in self._selections
             if key[1] == kind and resolved_dsts.get(key, ("", -1))[0].upper() == bf
         ]
+        changed = False
+        for key in to_remove:
+            self._selections.pop(key, None)
+            changed = True
+        if kind == "style" and self._target_bank_names.pop(bf, None) is not None:
+            changed = True
+        if changed:
+            self._commit_ui_change()
+
+    def _on_target_page_removed(self, kind: str, bank_file: str, page_idx: int) -> None:
+        bf = bank_file.upper()
+        lo, hi = page_idx * 8, page_idx * 8 + 8
+        resolved_dsts, _ = self._resolve_final_slots()
+        to_remove = [
+            key
+            for key in self._selections
+            if key[1] == kind
+            and resolved_dsts.get(key, ("", -1))[0].upper() == bf
+            and lo <= resolved_dsts.get(key, ("", -1))[1] < hi
+        ]
         if to_remove:
             for key in to_remove:
                 self._selections.pop(key, None)
+            self._commit_ui_change()
+
+    def _on_target_slots_swapped(self, kind: str, bank_file: str, src_slot: int, dst_slot: int) -> None:
+        if src_slot == dst_slot:
+            return
+        bf = bank_file.upper()
+        resolved_dsts, _ = self._resolve_final_slots()
+        src_keys = [k for k in self._selections if k[1] == kind and resolved_dsts.get(k) == (bf, src_slot)]
+        dst_keys = [k for k in self._selections if k[1] == kind and resolved_dsts.get(k) == (bf, dst_slot)]
+        if not src_keys:
+            return
+        src_entry = self._selections[src_keys[0]]
+        if dst_keys:
+            dst_entry = self._selections[dst_keys[0]]
+            src_entry.dst_bank, src_entry.dst_slot = bf, dst_slot
+            dst_entry.dst_bank, dst_entry.dst_slot = bf, src_slot
+        else:
+            src_entry.dst_bank, src_entry.dst_slot = bf, dst_slot
+        self._commit_ui_change()
+        self._organ_preview.select_slot(dst_slot % 8)
+
+    def _on_target_item_moved(self, kind: str, target_idx: int, dst_bank: str, dst_slot: int) -> None:
+        if not (0 <= target_idx < len(self._target_entry_keys)):
+            return
+        key = self._target_entry_keys[target_idx]
+        entry = self._selections.get(key)
+        if entry is None:
+            return
+        bf = dst_bank.upper()
+        resolved_dsts, _ = self._resolve_final_slots()
+        cur_bf, cur_sl = resolved_dsts.get(key, (entry.dst_bank.upper(), entry.dst_slot))
+        if (cur_bf, cur_sl) == (bf, dst_slot):
+            return
+        other_keys = [
+            k
+            for k in self._selections
+            if k != key and k[1] == kind and resolved_dsts.get(k) == (bf, dst_slot)
+        ]
+        if other_keys:
+            other_entry = self._selections[other_keys[0]]
+            other_entry.dst_bank, other_entry.dst_slot = cur_bf, cur_sl
+        entry.dst_bank, entry.dst_slot = bf, dst_slot
+        self._commit_ui_change()
+        self._jump_to_target_slot(kind, bf, dst_slot // 8, dst_slot % 8)
+
+    def _on_target_pad_volume_changed(self, target_idx: int, pct: int) -> None:
+        if 0 <= target_idx < len(self._target_entry_keys):
+            key = self._target_entry_keys[target_idx]
+            entry = self._selections.get(key)
+            if entry is not None and key[1] == "pad":
+                entry.pad_volume_pct = max(0, min(200, int(pct)))
+                self._commit_ui_change()
+
+    def _on_target_tempo_changed(self, target_idx: int, bpm: int) -> None:
+        if 0 <= target_idx < len(self._target_entry_keys):
+            key = self._target_entry_keys[target_idx]
+            entry = self._selections.get(key)
+            if entry is not None and key[1] == "style":
+                clamped = max(30, min(250, int(bpm)))
+                entry.tempo_override = None if clamped == entry.item.tempo else clamped
+                self._commit_ui_change()
+
+    def _on_target_tempo_reset(self, target_idx: int) -> None:
+        if 0 <= target_idx < len(self._target_entry_keys):
+            key = self._target_entry_keys[target_idx]
+            entry = self._selections.get(key)
+            if entry is not None and key[1] == "style" and entry.tempo_override is not None:
+                entry.tempo_override = None
+                self._commit_ui_change()
+
+    def _on_target_batch_tempo_applied(self, target_indices: List[int], bpm: object) -> None:
+        changed = False
+        for target_idx in target_indices:
+            if 0 <= target_idx < len(self._target_entry_keys):
+                key = self._target_entry_keys[target_idx]
+                entry = self._selections.get(key)
+                if entry is not None and key[1] == "style":
+                    if bpm is None:
+                        if entry.tempo_override is not None:
+                            entry.tempo_override = None
+                            changed = True
+                    else:
+                        clamped = max(30, min(250, int(bpm)))  # type: ignore[arg-type]
+                        new_ov = None if clamped == entry.item.tempo else clamped
+                        if entry.tempo_override != new_ov:
+                            entry.tempo_override = new_ov
+                            changed = True
+        if changed:
             self._commit_ui_change()
 
     def _on_set_base_set(self, sn: str) -> None:
@@ -618,11 +1000,34 @@ class SetBuilderMvpWindow(QMainWindow):
 
         blocking_conflicts = len(conflicts)
         if blocking_conflicts:
-            self._collision_lbl.setText(f"התנגשויות יעד: {blocking_conflicts} פריטים")
-            self._collision_lbl.setStyleSheet("color: #F87171; font-size: 11px; font-weight: 700;")
+            self._collision_btn.setText(f"התנגשויות יעד: {blocking_conflicts} פריטים ▾")
+            self._collision_btn.setStyleSheet(
+                "color: #F87171; font-size: 11px; font-weight: 700; border: none; padding: 0 4px;"
+            )
+            c_menu = QMenu(self._collision_btn)
+            sorted_conflicts = sorted(
+                conflicts,
+                key=lambda k: (k[1], resolved_dsts[k][0], resolved_dsts[k][1], self._selections[k].effective_name()),
+            )
+            for c_key in sorted_conflicts:
+                c_entry = self._selections[c_key]
+                c_bf, c_sl = resolved_dsts[c_key]
+                c_page, c_pos = c_sl // 8, (c_sl % 8) + 1
+                act = c_menu.addAction(
+                    f"[{c_key[1]}] {c_bf} P{c_page + 1} #{c_pos} — {c_entry.effective_name()}"
+                )
+                act.triggered.connect(
+                    lambda _chk=False, k=c_key[1], bf=c_bf, pg=c_page, off=c_sl % 8: self._jump_to_target_slot(
+                        k, bf, pg, off
+                    )
+                )
+            self._collision_btn.setMenu(c_menu)
         else:
-            self._collision_lbl.setText("ללא התנגשויות חוסמות")
-            self._collision_lbl.setStyleSheet("color: #34D399; font-size: 11px; font-weight: 700;")
+            self._collision_btn.setMenu(None)
+            self._collision_btn.setText("ללא התנגשויות חוסמות")
+            self._collision_btn.setStyleSheet(
+                "color: #34D399; font-size: 11px; font-weight: 700; border: none; padding: 0 4px;"
+            )
 
         self._btn_build.setEnabled(
             sum(selected_counts.values()) > 0
@@ -645,6 +1050,31 @@ class SetBuilderMvpWindow(QMainWindow):
         mib_div = 1024 * 1024
         perf_lookup = self._perf_lookup()
 
+        @staticmethod
+        def _build_style_breakdown(
+            it: BuilderItem,
+            overrides: Dict[str, Tuple[str, str, int]],
+        ) -> Tuple[Optional[float], Dict[str, Tuple[float, List[Tuple[str, float]]]]]:
+            if it.kind != "style":
+                return None, {}
+            acc = it.section_deps.get("Accompany")
+            acc_mb = (sum(acc.pcm_hashes.values()) / mib_div) if acc else 0.0
+            bd: Dict[str, Tuple[float, List[Tuple[str, float]]]] = {}
+            for sec in STS_SECTIONS:
+                ov = overrides.get(sec)
+                sd = None
+                if ov is not None:
+                    p_item = perf_lookup.get(ov)
+                    if p_item is not None:
+                        sd = p_item.section_deps.get("Perf") or next(iter(p_item.section_deps.values()), None)
+                if sd is None:
+                    sd = it.section_deps.get(sec)
+                if sd is not None:
+                    sec_mb = sum(sd.pcm_hashes.values()) / mib_div
+                    snd_list = [(sn_lbl, sd.sound_sizes.get(sn_lbl, 0) / mib_div) for sn_lbl in sd.sound_names]
+                    bd[sec] = (sec_mb, snd_list)
+            return acc_mb, bd
+
         # 1. Refresh Target ("הסט הסופי") preview
         self._target_entry_keys = []
         target_slots: Dict[str, KindSlotsMap] = {"style": defaultdict(list), "perf": defaultdict(list), "pad": defaultdict(list)}
@@ -656,6 +1086,7 @@ class SetBuilderMvpWindow(QMainWindow):
             net_mb = sum(sz for h, sz in p_map.items() if pcm_ref_count.get(h, 0) == 1) / mib_div
             dst = resolved_dsts[key]
             it = entry.item
+            acc_mb, sts_bd = _build_style_breakdown(it, entry.sts_overrides)
             target_slots[key[1]][dst].append(
                 PreviewSlotInfo(
                     item_index=target_idx,
@@ -674,6 +1105,11 @@ class SetBuilderMvpWindow(QMainWindow):
                     format_name=it.format_name,
                     sts_names=dict(it.sts_names),
                     sts_overrides=dict(entry.sts_overrides),
+                    tempo=entry.tempo_override if entry.tempo_override is not None else it.tempo,
+                    default_tempo=it.tempo,
+                    pad_volume_pct=entry.pad_volume_pct,
+                    accompaniment_raw_mb=acc_mb,
+                    sts_breakdown=sts_bd,
                 )
             )
         self._organ_preview.update_preview(
@@ -681,6 +1117,10 @@ class SetBuilderMvpWindow(QMainWindow):
             dict(self._target_bank_names),
             target_pcm_ref_count=pcm_ref_count,
         )
+        occupied_by_kind: Dict[str, Set[Tuple[str, int]]] = {
+            k: set(v.keys()) for k, v in target_slots.items()
+        }
+        self._organ_preview.set_occupied_target_slots(occupied_by_kind)
 
         # 2. Refresh each Source .SET tab
         for sn, src_widget in self._source_previews.items():
@@ -698,9 +1138,10 @@ class SetBuilderMvpWindow(QMainWindow):
                     else:
                         p_map = it.pcm_hashes
                         net_mb = sum(sz for h, sz in p_map.items() if h not in pcm_ref_count) / mib_div
-                        mask = STS_SECTIONS
+                        mask = self._source_sts_prefs.get(key, STS_SECTIONS) if kind == "style" else STS_SECTIONS
                         dst_b, dst_sl = None, None
                         ov_map = {}
+                    acc_mb, sts_bd = _build_style_breakdown(it, ov_map)
                     src_slots[kind][(it.bank_file.upper(), it.slot_index)].append(
                         PreviewSlotInfo(
                             item_index=idx,
@@ -719,6 +1160,15 @@ class SetBuilderMvpWindow(QMainWindow):
                             format_name=it.format_name,
                             sts_names=dict(it.sts_names),
                             sts_overrides=ov_map,
+                            tempo=(
+                                sel.tempo_override
+                                if (sel is not None and sel.tempo_override is not None)
+                                else it.tempo
+                            ),
+                            default_tempo=it.tempo,
+                            pad_volume_pct=sel.pad_volume_pct if sel is not None else 100,
+                            accompaniment_raw_mb=acc_mb,
+                            sts_breakdown=sts_bd,
                         )
                     )
             src_widget.update_preview(
@@ -726,6 +1176,7 @@ class SetBuilderMvpWindow(QMainWindow):
                 dict(self._source_bank_names.get(sn, {})),
                 target_pcm_ref_count=pcm_ref_count,
             )
+            src_widget.set_occupied_target_slots(occupied_by_kind)
 
     def _set_loading_ui_state(self, active: bool) -> None:
         self._loading_strip.setVisible(active)
@@ -820,10 +1271,12 @@ class SetBuilderMvpWindow(QMainWindow):
         QMessageBox.critical(self, "שגיאה בטעינת סט", err_msg)
 
     def _on_add_set_clicked(self) -> None:
-        start_dir = str(DEFAULT_SETS_ROOT if DEFAULT_SETS_ROOT.is_dir() else Path.home())
-        chosen = QFileDialog.getExistingDirectory(self, "בחר תיקיית .SET", start_dir)
-        if chosen:
-            self.start_load_sets([(Path(chosen), None)])
+        start_dir = DEFAULT_SETS_ROOT if DEFAULT_SETS_ROOT.is_dir() else Path.home()
+        dlg = SetBrowserDialog(mode="import", start_dir=start_dir, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            chosen_dirs = dlg.selected_sets()
+            if chosen_dirs:
+                self.start_load_sets([(p, None) for p in chosen_dirs])
 
     def save_project_file(self, path: Path) -> None:
         save_builder_project(
@@ -833,9 +1286,11 @@ class SetBuilderMvpWindow(QMainWindow):
             target_bank_names=self._target_bank_names,
             auto_relocate_perfs=self._chk_auto_relocate_perfs.isChecked(),
             auto_relocate_pads=self._chk_auto_relocate_pads.isChecked(),
+            source_sts_prefs=self._source_sts_prefs,
         )
         self._project_path = path
         self._set_dirty(False)
+        self._clear_autosave()
         self._update_window_title()
 
     def _on_save_project_clicked(self) -> bool:
@@ -857,6 +1312,7 @@ class SetBuilderMvpWindow(QMainWindow):
 
     def _clear_workspace(self) -> None:
         self._selections.clear()
+        self._source_sts_prefs.clear()
         self._target_bank_names.clear()
         self._source_dirs.clear()
         self._source_bank_names.clear()
@@ -869,7 +1325,7 @@ class SetBuilderMvpWindow(QMainWindow):
         self._source_previews.clear()
         self._sources_lbl.setText("סטים טעונים: אין (לחץ '+ הוסף סט (.SET)')")
 
-    def load_project_file(self, path: Path, async_load: bool = True) -> None:
+    def load_project_file(self, path: Path, async_load: bool = True, is_recovery: bool = False) -> None:
         data = load_builder_project(path)
         sources_raw: Dict[str, str] = data.get("sources", {})
         missing_dirs = [p for p in sources_raw.values() if not Path(p).is_dir()]
@@ -882,14 +1338,18 @@ class SetBuilderMvpWindow(QMainWindow):
             self._target_bank_names = {
                 str(k).upper(): str(v) for k, v in (data.get("target_bank_names") or {}).items()
             }
-            self._chk_auto_relocate_perfs.setChecked(bool(data.get("auto_relocate_perfs", True)))
-            self._chk_auto_relocate_pads.setChecked(bool(data.get("auto_relocate_pads", True)))
+            self._chk_auto_relocate_perfs.setChecked(bool(data.get("auto_relocate_perfs", False)))
+            self._chk_auto_relocate_pads.setChecked(bool(data.get("auto_relocate_pads", False)))
         finally:
             self._suppress_dirty = False
 
         def _apply_selections() -> None:
             self._suppress_dirty = True
             try:
+                for raw_k, raw_v in (data.get("source_sts_prefs") or {}).items():
+                    parsed = parse_source_sts_pref_key(raw_k)
+                    if parsed is not None:
+                        self._source_sts_prefs[parsed] = tuple(s for s in raw_v if s in STS_SECTIONS)
                 lookup: Dict[Tuple[str, str, str, int], Tuple[int, BuilderItem]] = {}
                 for sn, kind_map in self._source_items.items():
                     for kind, items in kind_map.items():
@@ -915,12 +1375,14 @@ class SetBuilderMvpWindow(QMainWindow):
                         sts_mask=tuple(rec.get("sts_mask", STS_SECTIONS)),
                         custom_name=rec.get("custom_name"),
                         sts_overrides=ov_parsed,
+                        tempo_override=rec.get("tempo_override"),
+                        pad_volume_pct=int(rec.get("pad_volume_pct", 100)),
                     )
-                self._project_path = path
-                self._set_dirty(False)
-                self._update_window_title()
+                self._project_path = None if is_recovery else path
             finally:
                 self._suppress_dirty = False
+            self._set_dirty(is_recovery)
+            self._update_window_title()
             self._recalculate_stats()
 
         entries = [(Path(p_str), sn) for sn, p_str in sources_raw.items()]
@@ -981,6 +1443,19 @@ class SetBuilderMvpWindow(QMainWindow):
 
         return dict(style_ops), dict(style_sts_masks), dict(perf_ops), dict(pad_ops)
 
+    def collect_build_modifiers(
+        self,
+    ) -> Tuple[Dict[str, List[Optional[int]]], Dict[str, List[Optional[int]]]]:
+        style_tempos: Dict[str, List[Optional[int]]] = defaultdict(list)
+        pad_volume_scales: Dict[str, List[Optional[int]]] = defaultdict(list)
+        for key, entry in self._selections.items():
+            sn, kind, _ = key
+            if kind == "style":
+                style_tempos[sn].append(entry.tempo_override)
+            elif kind == "pad":
+                pad_volume_scales[sn].append(entry.pad_volume_pct if entry.pad_volume_pct != 100 else None)
+        return dict(style_tempos), dict(pad_volume_scales)
+
     def collect_renames(
         self,
     ) -> Tuple[List[Tuple[str, int, str]], List[Tuple[str, int, str]], List[Tuple[str, int, str]]]:
@@ -1013,20 +1488,32 @@ class SetBuilderMvpWindow(QMainWindow):
         return dict(by_perf_set)
 
     def _on_build_clicked(self) -> None:
-        out_path_str, _ = QFileDialog.getSaveFileName(
-            self, "שמור סט בנוי בשם (.SET)", str(DEFAULT_OUT_SET), "Korg SET (*.SET)"
+        start_dir = DEFAULT_OUT_SET.parent if DEFAULT_OUT_SET.parent.is_dir() else Path.home()
+        dlg = SetBrowserDialog(
+            mode="export",
+            start_dir=start_dir,
+            default_export_name=DEFAULT_OUT_SET.name,
+            parent=self,
         )
-        if not out_path_str:
-            return
-        out_dir = Path(out_path_str)
+        self._export_dialog = dlg
+        dlg.export_requested.connect(self._start_export_build)
+        dlg.exec()
+        self._export_dialog = None
+
+    def _start_export_build(self, out_dir: Path) -> None:
         if out_dir.suffix.upper() != ".SET":
             out_dir = out_dir.with_suffix(".SET")
 
         style_ops, style_sts_masks, perf_ops, pad_ops = self.collect_build_ops()
+        style_tempos, pad_volume_scales = self.collect_build_modifiers()
         style_renames, perf_renames, pad_renames = self.collect_renames()
         sts_overrides_by_perf_set = self.collect_sts_overrides()
         self._btn_build.setEnabled(False)
         self._btn_build.setText("בונה ומאמת...")
+        self._build_progress.setRange(0, 100)
+        self._build_progress.setValue(0)
+        self._build_progress.setFormat("מתחיל בנייה...")
+        self._build_progress.setVisible(True)
         self._worker = BuildWorker(
             out_dir,
             dict(self._source_dirs),
@@ -1039,18 +1526,89 @@ class SetBuilderMvpWindow(QMainWindow):
             pad_renames=pad_renames,
             target_bank_names=dict(self._target_bank_names),
             sts_overrides_by_perf_set=sts_overrides_by_perf_set,
+            style_tempos=style_tempos,
+            pad_volume_scales=pad_volume_scales,
         )
+        self._worker.progress_changed.connect(self._on_build_progress)
         self._worker.finished_report.connect(self._on_build_finished)
         self._worker.start()
 
+    def _on_build_progress(self, cur: int, total: int, msg: str) -> None:
+        self._build_progress.setRange(0, max(1, total))
+        self._build_progress.setValue(cur)
+        self._build_progress.setFormat(f"%p% — {msg}")
+        if self._export_dialog is not None:
+            self._export_dialog.set_build_progress(cur, total, msg)
+
     def _on_build_finished(self, ok: bool, report_text: str) -> None:
         self._worker = None
+        self._build_progress.setVisible(False)
         self._btn_build.setText("בנה ואמת סט")
         self._recalculate_stats()
-        if ok:
+        if self._export_dialog is not None:
+            self._export_dialog.set_build_finished(ok, report_text)
+        elif ok:
             QMessageBox.information(self, "הבנייה והאימות הושלמו בהצלחה", report_text.strip())
         else:
             QMessageBox.critical(self, "שגיאה בבנייה או באימות", report_text.strip())
+
+    def _jump_to_preview_slot(
+        self, widget: OrganPreviewWidget, kind: str, bank_file: str, page_idx: int, slot_offset: int
+    ) -> None:
+        self._tabs.setCurrentWidget(widget)
+        widget.select_kind(kind)
+        widget.select_bank(bank_file)
+        widget.select_page(page_idx)
+        widget.select_slot(slot_offset)
+
+    def _jump_to_target_slot(self, kind: str, bank_file: str, page_idx: int, slot_offset: int) -> None:
+        self._jump_to_preview_slot(self._organ_preview, kind, bank_file, page_idx, slot_offset)
+
+    def _on_search_text_changed(self, text: str) -> None:
+        if len(text.strip()) >= 2:
+            self._search_timer.start()
+        else:
+            self._search_timer.stop()
+
+    def _on_search_triggered(self) -> None:
+        self._search_timer.stop()
+        query = self._search_edit.text().strip().lower()
+        if not query:
+            return
+        search_all = bool(self._search_scope_combo.currentData())
+        current_widget = self._tabs.currentWidget()
+
+        matches: List[Tuple[str, OrganPreviewWidget, str, str, int, str]] = []
+        if search_all or current_widget is self._organ_preview:
+            resolved_dsts, _ = self._resolve_final_slots()
+            for key, entry in self._selections.items():
+                eff_name = entry.effective_name()
+                if query in eff_name.lower() or query in entry.item.name.lower():
+                    bf, sl = resolved_dsts[key]
+                    matches.append((eff_name, self._organ_preview, key[1], bf, sl, "הסט הסופי"))
+
+        for sn, src_widget in self._source_previews.items():
+            if not search_all and current_widget is not src_widget:
+                continue
+            for kind, items in self._source_items.get(sn, {}).items():
+                for it in items:
+                    if query in it.name.lower():
+                        matches.append((it.name, src_widget, kind, it.bank_file.upper(), it.slot_index, sn))
+
+        menu = QMenu(self._search_edit)
+        if not matches:
+            empty_act = menu.addAction("לא נמצאו תוצאות")
+            empty_act.setEnabled(False)
+        else:
+            for name, widget, kind, bf, sl, tab_lbl in matches[:40]:
+                pg, pos = sl // 8, (sl % 8) + 1
+                act = menu.addAction(f"{name}  [{kind}]  ({tab_lbl}: {bf} P{pg + 1} #{pos})")
+                act.triggered.connect(
+                    lambda _chk=False, w=widget, k=kind, b=bf, p=pg, o=sl % 8: self._jump_to_preview_slot(
+                        w, k, b, p, o
+                    )
+                )
+        menu.popup(self._search_edit.mapToGlobal(self._search_edit.rect().bottomLeft()))
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._dirty:
@@ -1071,9 +1629,14 @@ class SetBuilderMvpWindow(QMainWindow):
                 if not self._on_save_project_clicked():
                     event.ignore()
                     return
-            elif clicked != btn_discard:
+                self._clear_autosave()
+            elif clicked == btn_discard:
+                self._clear_autosave()
+            else:
                 event.ignore()
                 return
+        else:
+            self._clear_autosave()
 
         if self._load_worker is not None and self._load_worker.isRunning():
             self._load_worker.wait(5000)

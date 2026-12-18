@@ -163,7 +163,7 @@ QTabBar::tab:selected {
     border-top: 2px solid #006E96;
 }
 
-QLineEdit, QComboBox {
+QLineEdit, QComboBox, QSpinBox {
     background-color: #1E2126;
     color: #E5E7EB;
     border: 1px solid #3A3F47;
@@ -171,8 +171,18 @@ QLineEdit, QComboBox {
     padding: 5px 8px;
 }
 
-QLineEdit:focus, QComboBox:focus {
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
     border-color: #0284C7;
+}
+
+QSpinBox::up-button, QSpinBox::down-button {
+    background-color: #2B2F36;
+    border-left: 1px solid #3A3F47;
+    width: 18px;
+}
+
+QSpinBox::up-button:hover, QSpinBox::down-button:hover {
+    background-color: #383E48;
 }
 
 QComboBox::drop-down {

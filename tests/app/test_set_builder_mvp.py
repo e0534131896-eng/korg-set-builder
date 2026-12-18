@@ -135,7 +135,7 @@ def test_per_set_pa600_tabs_copy_exclude_rename_and_preview() -> None:
     final._on_slot_clicked(occ_slot)
     final._props_panel._name_edit.setText("FinalSty")
     final._props_panel._on_save_name()
-    final._props_panel._sts_boxes[0].setChecked(False)
+    final._on_sts_bar_clicked(0)
     _, style_masks2, _, _ = win.collect_build_ops()
     assert any(m is not None and "STS1" not in m for m in style_masks2.get("NEWNAME", []))
 
@@ -293,4 +293,107 @@ def test_base_set_clear_bank_collision_resolve_and_perf_picker() -> None:
 
     win._dirty = False
     win.close()
+    app.processEvents()
+
+
+def test_followups_collision_guard_multi_copy_breakdown_and_autosave(tmp_path: Path) -> None:
+    from PyQt6.QtCore import Qt
+
+    app = _ensure_qapp()
+    autosave_file = tmp_path / "recovery.korgproj"
+    win = SetBuilderMvpWindow(autosave_path=autosave_file, enable_autosave=True)
+    win.add_set_folder(SETS_ROOT / "NEWNAME.SET", set_name_hint="NEWNAME")
+
+    src = win._source_previews["NEWNAME"]
+    final = win._organ_preview
+
+    # 1. Dragging/swapping a target item to an empty slot must not crash & empty slot renders cleanly
+    win._on_source_item_action("NEWNAME", "style", 0, "FAVORITE01.STY", 0, ("STS1", "STS2", "STS3", "STS4"), True)
+    win._on_target_slots_swapped("style", "FAVORITE01.STY", 0, 3)
+    assert win._selections[("NEWNAME", "style", 0)].dst_slot == 3
+    final._on_slot_clicked(0)  # empty slot after move
+
+    # 2. Collision guard: occupied bank/slot disables copy button with explanation
+    src.select_kind("style")
+    src.select_bank("FAVORITE01.STY")
+    src.select_page(0)
+    win._on_source_item_action("NEWNAME", "style", 1, "FAVORITE01.STY", 0, ("STS1", "STS2", "STS3", "STS4"), True)
+    src._on_slot_clicked(2)
+    src._props_panel._cb_dst_bank.setCurrentIndex(0)  # FAVORITE01.STY
+    src._props_panel._cb_dst_page.setCurrentIndex(0)
+    src._props_panel._cb_dst_pos.setCurrentIndex(0)  # slot 0 occupied by item 1
+    assert src._props_panel._src_add_btn.isEnabled() is False
+    assert "התנגשות" in src._props_panel._src_add_btn.text()
+
+    # Bank focus disables partially occupied bank in destination combo
+    src.select_bank("FAVORITE01.STY")
+    bank_model = src._props_panel._cb_dst_bank.model()
+    assert not (bank_model.item(0).flags() & Qt.ItemFlag.ItemIsEnabled)
+
+    # 3. Multi-select hides single copy button & supports keep_pos vs fill_free
+    src._multi_select_mode = True
+    src._on_slot_clicked(4)
+    src._on_slot_clicked(5)
+    assert src._props_panel._src_multi_box.isHidden() is False
+    assert src._props_panel._src_add_btn.isHidden() is True
+    src._multi_select_mode = False
+    src.clear_multi_selection()
+
+    # 4. Custom STS dot & Style raw accompaniment + STS breakdown
+    win._on_source_item_sts_changed("NEWNAME", "style", 0, ("STS1",))
+    final.select_kind("style")
+    final.select_bank("FAVORITE01.STY")
+    final.select_page(0)
+    final._on_slot_clicked(3)
+    assert final._slot_extras[3][2].isHidden() is False  # custom_sts_dot visible for partial STS
+    body_html = final._props_panel._body_lbl.text()
+    assert "ללא STS" in body_html
+    assert "פירוט STS ומשקלים" not in body_html
+    assert "סאונדים בשימוש" not in body_html
+
+    # 5. Autosave writes recovery file when dirty, preserves on forced exit, clears on explicit save
+    win._write_autosave()
+    assert autosave_file.is_file()
+    win2 = SetBuilderMvpWindow(autosave_path=autosave_file, enable_autosave=False)
+    win2.load_project_file(autosave_file, async_load=False, is_recovery=True)
+    assert ("NEWNAME", "style", 0) in win2._selections
+    assert win2._project_path is None
+    assert win2._dirty is True
+
+    proj_path = tmp_path / "saved.korgproj"
+    win.save_project_file(proj_path)
+    assert not autosave_file.is_file()
+
+    win._dirty = False
+    win.close()
+    win2._dirty = False
+    win2.close()
+    app.processEvents()
+
+
+def test_set_browser_dialog_import_and_export_progress(tmp_path: Path) -> None:
+    from set_builder.set_browser_dialog import SetBrowserDialog
+
+    app = _ensure_qapp()
+    s1 = tmp_path / "Alpha.SET"
+    s2 = tmp_path / "Beta.SET"
+    other = tmp_path / "Folder"
+    s1.mkdir()
+    s2.mkdir()
+    other.mkdir()
+
+    imp = SetBrowserDialog(mode="import", start_dir=tmp_path)
+    assert imp.windowTitle() == "ייבוא סטים (.SET)"
+    imp._on_select_all_sets()
+    chosen = imp.selected_sets()
+    assert set(chosen) == {s1.resolve(), s2.resolve()}
+    imp.close()
+
+    exp = SetBrowserDialog(mode="export", start_dir=tmp_path, default_export_name="MyOut.SET")
+    assert exp.windowTitle() == "ייצוא ובניית סט (.SET)"
+    assert exp.export_target_path() == tmp_path.resolve() / "MyOut.SET"
+    exp.set_build_progress(50, 100, "מעבד מקצבים...")
+    assert exp._progress_bar.value() == 50
+    assert "מעבד מקצבים" in exp._progress_lbl.text()
+    exp.close()
     app.processEvents()
