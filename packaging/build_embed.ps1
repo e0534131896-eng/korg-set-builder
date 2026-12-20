@@ -101,7 +101,8 @@ if ($LASTEXITCODE -ne 0) {
 # 2) Create Zstandard self-extracting Portable EXE (extracts to Temp, runs app, deletes Temp on exit)
 $SevenZipDirs = @(
     "C:\Program Files\7-Zip-Zstandard",
-    "C:\Program Files (x86)\7-Zip-Zstandard"
+    "C:\Program Files (x86)\7-Zip-Zstandard",
+    "C:\Program Files\7-Zip"
 )
 $SevenZipExe = $null
 $SevenZipDir = $null
