@@ -75,7 +75,14 @@ class SetDependencyGraph:
 
         self.set_dir = Path(set_dir)
         _emit(2, "קורא RAM.KMP...")
-        self.kmp: MultiSamplesData = parse_kmp_file(self.set_dir / "MULTISMP/RAM.KMP")
+        kmp_path = self.set_dir / "MULTISMP" / "RAM.KMP"
+        if kmp_path.is_file():
+            self.kmp: MultiSamplesData = parse_kmp_file(kmp_path)
+        else:
+            self.kmp = MultiSamplesData(
+                version=3, samples=[], drum_samples=[], keyboard_zones=[], multisamples=[]
+            )
+        self._sound_deps_cache: Dict[Tuple[str, int], SoundDependencies] = {}
 
         self.pcm_by_id: Dict[int, PcmSample] = {}
         pcm_files = sorted((self.set_dir / "PCM").glob("*.PCM"))
@@ -147,6 +154,10 @@ class SetDependencyGraph:
             )
 
     def resolve_sound_dependencies(self, sound: SoundEntry) -> SoundDependencies:
+        cache_key = (sound.bank_file.upper(), sound.slot_index)
+        cached = self._sound_deps_cache.get(cache_key)
+        if cached is not None:
+            return cached
         deps = SoundDependencies(sound=sound)
         seen_ms: Set[int] = set()
         seen_ds: Set[int] = set()
@@ -203,6 +214,7 @@ class SetDependencyGraph:
                 for s_idx in self.kmp.sample_indices_for_multisample(idx):
                     _add_kmp_sample(s_idx)
 
+        self._sound_deps_cache[cache_key] = deps
         return deps
 
     def resolve_performance_dependencies(
@@ -212,9 +224,9 @@ class SetDependencyGraph:
     ) -> PerformanceDependencies:
         deps = PerformanceDependencies(performance=perf)
         seen_sound_keys: Set[Tuple[str, int]] = set()
-        seen_ms_ids: Set[int] = set()
-        seen_ds_ids: Set[int] = set()
-        seen_kmp_ids: Set[int] = set()
+        seen_ms_objs: Set[int] = set()
+        seen_ds_objs: Set[int] = set()
+        seen_kmp_objs: Set[int] = set()
         seen_pcm_ids: Set[int] = set()
 
         for track in perf.user_sound_refs():
@@ -243,16 +255,16 @@ class SetDependencyGraph:
             sdeps = self.resolve_sound_dependencies(snd)
             deps.missing_refs.extend(sdeps.missing_refs)
             for ms in sdeps.multisamples:
-                if ms.multisample_id not in seen_ms_ids:
-                    seen_ms_ids.add(ms.multisample_id)
+                if id(ms) not in seen_ms_objs:
+                    seen_ms_objs.add(id(ms))
                     deps.multisamples.append(ms)
             for ds in sdeps.drum_samples:
-                if ds.drum_sample_id not in seen_ds_ids:
-                    seen_ds_ids.add(ds.drum_sample_id)
+                if id(ds) not in seen_ds_objs:
+                    seen_ds_objs.add(id(ds))
                     deps.drum_samples.append(ds)
             for ks in sdeps.kmp_samples:
-                if ks.sample_id not in seen_kmp_ids:
-                    seen_kmp_ids.add(ks.sample_id)
+                if id(ks) not in seen_kmp_objs:
+                    seen_kmp_objs.add(id(ks))
                     deps.kmp_samples.append(ks)
             for ps in sdeps.pcm_samples:
                 if ps.sample_id not in seen_pcm_ids:

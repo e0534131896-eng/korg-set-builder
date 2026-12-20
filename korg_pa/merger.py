@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import struct
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from .dependency_graph import SetDependencyGraph
@@ -75,263 +76,23 @@ PAD_BANK_IDS: Dict[str, int] = {
 }
 
 
-class MergeError(ValueError):
-    """Raised when a merge/export operation cannot allocate slots or resolve items."""
-
-
-@dataclass
-class MergeReport:
-    output_dir: Path
-    styles_copied: int = 0
-    performances_copied: int = 0
-    pads_copied: int = 0
-    sounds_added: int = 0
-    drumkits_added: int = 0
-    multisamples_added: int = 0
-    multisamples_deduplicated: int = 0
-    drum_samples_added: int = 0
-    drum_samples_deduplicated: int = 0
-    pcm_samples_added: int = 0
-    pcm_samples_deduplicated: int = 0
-    pcm_samples_removed: int = 0
-    final_pcm_count: int = 0
-    final_pcm_bytes: int = 0
-    warnings: List[str] = field(default_factory=list)
-
-    @property
-    def final_pcm_mib(self) -> float:
-        return self.final_pcm_bytes / (1024 * 1024)
-
-
-def _audio_fingerprint(pcm: PcmSample) -> bytes:
-    """Content hash of a PCM sample's audio + rate + format for deduplication."""
-    h = hashlib.sha256()
-    h.update(pcm.sample_rate.to_bytes(4, "big"))
-    h.update(bytes([pcm.channels, pcm.bits_per_sample]))
-    h.update(pcm.audio_s16be)
-    return h.digest()
-
-
-def _make_writable_tree(root: Path) -> None:
-    """Clear Windows read-only attributes (common on Korg .SET files) under `root`."""
-    if not root.exists():
-        return
-    for p in [root, *root.rglob("*")]:
-        try:
-            os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
-        except OSError:
-            pass
-
-
-def _safe_rmtree(path: Path) -> None:
-    if path.exists():
-        _make_writable_tree(path)
-        shutil.rmtree(path)
-
-
-def _write_bytes(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
-        path.unlink()
-    path.write_bytes(data)
-
-
-def _write_kmp_file(out_path: Path, kmp: MultiSamplesData) -> None:
-    raw = serialize_kmp_bytes(kmp)
-    comp = compress_oc31(raw)
-    item = KorfBuildItem(
-        name="RAM",
-        resource_type=0x05,
-        bank_id=0x01,
-        slot_index=0x00,
-        extra_meta=b"\x03\x00\x00",
-        chunk_tag=KMP_CHUNK_TAG,
-        payload=comp,
-    )
-    _write_bytes(out_path, build_korf_bytes([item]))
-
-
-def _write_pcm_dir(pcm_dir: Path, samples: List[PcmSample], max_bytes: int = PA600_MAX_PCM_BYTES) -> int:
-    _safe_rmtree(pcm_dir)
-    pcm_dir.mkdir(parents=True, exist_ok=True)
-    packed = pack_pcm_banks(samples, max_total_bytes=max_bytes)
-    total_disk = 0
-    for fname, fbytes in packed:
-        _write_bytes(pcm_dir / fname, fbytes)
-        total_disk += len(fbytes)
-    return total_disk
-
-
-def _compress_if_needed(raw: bytes, tag: bytes) -> bytes:
-    if tag[3] & 0x20:
-        return compress_oc31(raw)
-    return raw
-
-
-def _load_korf_items_map(path: Path) -> List[KorfBuildItem]:
-    if not path.exists():
-        return []
-    kf = parse_korf_file(path)
-    items: List[KorfBuildItem] = []
-    for e, c in zip(kf.toc_entries, kf.data_chunks):
-        items.append(
-            KorfBuildItem(
-                name=e.name,
-                resource_type=e.resource_type,
-                bank_id=e.bank_id,
-                slot_index=e.slot_index,
-                extra_meta=e.extra_meta,
-                chunk_tag=c.tag,
-                payload=c.payload,
-                raw_name_18=e.raw_entry[:18] if len(e.raw_entry) == 24 else b"",
-            )
-        )
-    return items
-
-
-def clean_unused_pcm(
-    src_set: Path | str,
-    out_set: Path | str,
-    max_pcm_bytes: int = PA600_MAX_PCM_BYTES,
-) -> MergeReport:
-    """Copy `src_set` to `out_set` removing all PCM samples not referenced by any Sound/DrumKit."""
-    src = Path(src_set)
-    dst = Path(out_set)
-    _safe_rmtree(dst)
-    shutil.copytree(src, dst)
-    _make_writable_tree(dst)
-
-    g = SetDependencyGraph(src)
-    used_kmp_indices: Set[int] = set()
-    sample_id_to_idx = {s.sample_id: i for i, s in enumerate(g.kmp.samples)}
-    for snd in g.sounds_by_key.values():
-        sdeps = g.resolve_sound_dependencies(snd)
-        for ks in sdeps.kmp_samples:
-            if ks.sample_id in sample_id_to_idx:
-                used_kmp_indices.add(sample_id_to_idx[ks.sample_id])
-
-    # Keep only SampleEntries that are both referenced AND have PCM data
-    old_to_new_sample: Dict[int, int] = {}
-    new_samples: List[SampleEntry] = []
-    new_pcm_list: List[PcmSample] = []
-    for old_idx, se in enumerate(g.kmp.samples):
-        if old_idx in used_kmp_indices and se.sample_id in g.pcm_by_id:
-            old_to_new_sample[old_idx] = len(new_samples)
-            new_samples.append(se)
-            new_pcm_list.append(g.pcm_by_id[se.sample_id])
-
-    removed_pcm = len(g.pcm_by_id) - len(new_pcm_list)
-
-    # Re-index DrumSampleEntry L/R and KeyboardZone sample_number
-    new_drums: List[DrumSampleEntry] = []
-    for ds in g.kmp.drum_samples:
-        nl = old_to_new_sample.get(ds.sample_index_left, -1) if ds.sample_index_left >= 0 else -1
-        nr = old_to_new_sample.get(ds.sample_index_right, -1) if ds.sample_index_right >= 0 else -1
-        new_drums.append(replace(ds, sample_index_left=nl, sample_index_right=nr))
-
-    new_zones: List[KeyboardZone] = []
-    for kz in g.kmp.keyboard_zones:
-        ns = old_to_new_sample.get(kz.sample_number, -1) if kz.sample_number >= 0 else -1
-        new_zones.append(replace(kz, sample_number=ns))
-
-    new_kmp = MultiSamplesData(
-        version=g.kmp.version,
-        samples=new_samples,
-        drum_samples=new_drums,
-        keyboard_zones=new_zones,
-        multisamples=list(g.kmp.multisamples),
-    )
-
-    _write_kmp_file(dst / "MULTISMP/RAM.KMP", new_kmp)
-    total_disk = _write_pcm_dir(dst / "PCM", new_pcm_list, max_bytes=max_pcm_bytes)
-
-    return MergeReport(
-        output_dir=dst,
-        pcm_samples_removed=removed_pcm,
-        final_pcm_count=len(new_pcm_list),
-        final_pcm_bytes=total_disk,
-    )
-
-
-def _extract_raw_style_pair(
-    sty_path: Path, slot_index: int
-) -> Tuple[KorfBuildItem, KorfBuildItem]:
-    """Extract the (0x02 Style MIDI item, 0x07 Style Performance item) pair for a slot."""
-    kf = parse_korf_file(sty_path)
-    sty_item: Optional[KorfBuildItem] = None
-    sts_item: Optional[KorfBuildItem] = None
-    for e, c in zip(kf.toc_entries, kf.data_chunks):
-        if e.slot_index == slot_index:
-            item = KorfBuildItem(
-                name=e.name,
-                resource_type=e.resource_type,
-                bank_id=e.bank_id,
-                slot_index=e.slot_index,
-                extra_meta=e.extra_meta,
-                chunk_tag=c.tag,
-                payload=c.payload,
-                raw_name_18=e.raw_entry[:18] if len(e.raw_entry) == 24 else b"",
-            )
-            if e.resource_type == 0x02:
-                sty_item = item
-            elif e.resource_type == 0x07:
-                sts_item = item
-    if sty_item is None or sts_item is None:
-        raise MergeError(f"Style slot {slot_index} not found in {sty_path.name}")
-    return sty_item, sts_item
-
-
-def _extract_raw_sound_item(pcg_path: Path, slot_index: int) -> KorfBuildItem:
-    kf = parse_korf_file(pcg_path)
-    for e, c in zip(kf.toc_entries, kf.data_chunks):
-        if e.slot_index == slot_index:
-            return KorfBuildItem(
-                name=e.name,
-                resource_type=e.resource_type,
-                bank_id=e.bank_id,
-                slot_index=e.slot_index,
-                extra_meta=e.extra_meta,
-                chunk_tag=c.tag,
-                payload=c.payload,
-                raw_name_18=e.raw_entry[:18] if len(e.raw_entry) == 24 else b"",
-            )
-    raise MergeError(f"Sound slot {slot_index} not found in {pcg_path.name}")
-
-
-def _extract_raw_perf_item(prf_path: Path, slot_index: int) -> KorfBuildItem:
-    kf = parse_korf_file(prf_path)
-    for e, c in zip(kf.toc_entries, kf.data_chunks):
-        if e.slot_index == slot_index and e.resource_type == 0x01:
-            return KorfBuildItem(
-                name=e.name,
-                resource_type=e.resource_type,
-                bank_id=e.bank_id,
-                slot_index=e.slot_index,
-                extra_meta=e.extra_meta,
-                chunk_tag=c.tag,
-                payload=c.payload,
-                raw_name_18=e.raw_entry[:18] if len(e.raw_entry) == 24 else b"",
-            )
-    raise MergeError(f"Performance slot {slot_index} not found in {prf_path.name}")
-
-
-def _extract_raw_pad_item(pad_path: Path, slot_index: int) -> KorfBuildItem:
-    kf = parse_korf_file(pad_path)
-    for e, c in zip(kf.toc_entries, kf.data_chunks):
-        if e.resource_type == 0x09 and e.slot_index == slot_index:
-            return KorfBuildItem(
-                name=e.name,
-                resource_type=e.resource_type,
-                bank_id=e.bank_id,
-                slot_index=e.slot_index,
-                extra_meta=e.extra_meta,
-                chunk_tag=c.tag,
-                payload=c.payload,
-                raw_name_18=e.raw_entry[:18] if len(e.raw_entry) == 24 else b"",
-            )
-    raise MergeError(f"Pad slot {slot_index} not found in {pad_path.name}")
-
+from .merger_io import (
+    MergeError,
+    MergeReport,
+    _audio_fingerprint,
+    _compress_if_needed,
+    _extract_raw_pad_item,
+    _extract_raw_perf_item,
+    _extract_raw_sound_item,
+    _extract_raw_style_pair,
+    _load_korf_items_map,
+    _make_writable_tree,
+    _safe_rmtree,
+    _write_bytes,
+    _write_kmp_file,
+    _write_pcm_dir,
+    clean_unused_pcm,
+)
 
 def _merge_core(
     base_dir: Optional[Path],
@@ -355,17 +116,23 @@ def _merge_core(
     """Core implementation shared by Style & Performance export/merge operations."""
     _safe_rmtree(out_dir)
 
-    total_steps = max(1, len(style_refs) + len(perf_refs) + len(sound_refs) + len(pad_refs) + 2)
-    step = 0
+    total_items = max(1, len(style_refs) + len(perf_refs) + len(sound_refs) + len(pad_refs))
+    items_done = 0
+
+    def _emit_pct(pct: int, msg: str) -> None:
+        if progress_cb is not None:
+            progress_cb(max(0, min(100, int(pct))), 100, msg)
 
     def _emit_progress(msg: str, advance: int = 1) -> None:
-        nonlocal step
-        step += advance
-        if progress_cb is not None:
-            progress_cb(min(step, total_steps), total_steps, msg)
+        nonlocal items_done
+        items_done += advance
+        pct = 18 + int(34 * min(items_done, total_items) / total_items)
+        _emit_pct(pct, msg)
 
     report = MergeReport(output_dir=out_dir)
+    _emit_pct(2, "טוען גרף תלויות של סט המקור...")
     donor_g = SetDependencyGraph(donor_dir)
+    _emit_pct(10, "מכין בסיס עבודה...")
 
     if base_dir is not None:
         shutil.copytree(base_dir, out_dir)
@@ -391,6 +158,7 @@ def _merge_core(
         kmp_zones = []
         kmp_ms = []
         pcm_list = []
+    _emit_pct(18, "מעבד מקצבים, Performances ופאדים...")
 
     def _alloc_unique_id(preferred_id: int, used_ids: Set[int]) -> int:
         candidate = preferred_id if preferred_id != 0 else 1
@@ -741,7 +509,16 @@ def _merge_core(
             items = _load_korf_items_map(out_dir / "PERFORM" / prf_fname)
             perf_banks[prf_fname] = {it.slot_index: it for it in items if it.resource_type == 0x01}
 
-        def _allocate_perf_slot(preferred_fname: str) -> Tuple[str, int, int]:
+        def _allocate_perf_slot(
+            preferred_fname: str, preferred_slot: Optional[int] = None
+        ) -> Tuple[str, int, int]:
+            if (
+                preferred_slot is not None
+                and preferred_fname in PERF_BANK_IDS
+                and 0 <= preferred_slot < 40
+                and preferred_slot not in perf_banks[preferred_fname]
+            ):
+                return (preferred_fname, PERF_BANK_IDS[preferred_fname], preferred_slot)
             order = [preferred_fname] + [f for f in PERF_BANK_IDS if f != preferred_fname]
             for fname in order:
                 if fname not in PERF_BANK_IDS:
@@ -784,7 +561,10 @@ def _merge_core(
             )
             patched_prf_payload = _compress_if_needed(patched_prf_raw, prf_item.chunk_tag)
 
-            tgt_prf_fname, tgt_prf_bank_id, tgt_prf_slot = _allocate_perf_slot(req_fname.upper())
+            tgt_hint = perf_target_slots[idx_p] if idx_p < len(perf_target_slots) else None
+            pref_b = tgt_hint[0].upper() if tgt_hint else req_fname.upper()
+            pref_sl = tgt_hint[1] if tgt_hint else None
+            tgt_prf_fname, tgt_prf_bank_id, tgt_prf_slot = _allocate_perf_slot(pref_b, pref_sl)
             new_prf_item = replace(
                 prf_item,
                 bank_id=tgt_prf_bank_id,
@@ -862,21 +642,7 @@ def _merge_core(
             report.pads_copied += 1
             _emit_progress(f"Pads: {idx_p + 1}/{len(pad_refs)} ({raw_pad.name})")
 
-    # Write updated PAD/*.PAD banks
-    for fname, slot_map in pad_banks.items():
-        if not slot_map:
-            continue
-        ordered = [slot_map[k] for k in sorted(slot_map)]
-        _write_bytes(out_dir / "PAD" / fname, build_korf_bytes(ordered))
-
-    # Write updated SOUND/*.PCG banks
-    for fname, slot_map in sound_banks.items():
-        if not slot_map:
-            continue
-        ordered = [slot_map[k] for k in sorted(slot_map)]
-        _write_bytes(out_dir / "SOUND" / fname, build_korf_bytes(ordered))
-
-    # Apply Performance -> Style STS overrides (PerfV1.0)
+    # Apply Performance -> Style STS overrides (PerfV1.0) before writing SOUND/*.PCG
     if sts_overrides:
         override_perfs_by_key = {
             (p.source_file.upper(), p.slot_index): p for p in donor_g.performances
@@ -914,6 +680,20 @@ def _merge_core(
             spliced_payload = _compress_if_needed(spliced_raw, sts_it.chunk_tag)
             style_banks[b_fname][b_slot] = (sty_it, replace(sts_it, payload=spliced_payload))
 
+    # Write updated PAD/*.PAD banks
+    for fname, slot_map in pad_banks.items():
+        if not slot_map:
+            continue
+        ordered = [slot_map[k] for k in sorted(slot_map)]
+        _write_bytes(out_dir / "PAD" / fname, build_korf_bytes(ordered))
+
+    # Write updated SOUND/*.PCG banks
+    for fname, slot_map in sound_banks.items():
+        if not slot_map:
+            continue
+        ordered = [slot_map[k] for k in sorted(slot_map)]
+        _write_bytes(out_dir / "SOUND" / fname, build_korf_bytes(ordered))
+
     # Write updated STYLE/*.STY banks
     for fname, slot_map in style_banks.items():
         if not slot_map:
@@ -933,7 +713,7 @@ def _merge_core(
         _write_bytes(out_dir / "PERFORM" / fname, build_korf_bytes(ordered))
 
     # Write updated MULTISMP/RAM.KMP and PCM/RAM01..xx.PCM (enforcing 96 MiB cap!)
-    _emit_progress("Writing Style, Performance, Pad & Sound banks...")
+    _emit_pct(55, "כותב בנקים (Style / Perf / Pad / Sound) ו-RAM.KMP...")
     new_kmp = MultiSamplesData(
         version=3,
         samples=kmp_samples,
@@ -942,8 +722,19 @@ def _merge_core(
         multisamples=kmp_ms,
     )
     _write_kmp_file(out_dir / "MULTISMP/RAM.KMP", new_kmp)
-    _emit_progress("Packing PCM samples...")
-    total_pcm_disk = _write_pcm_dir(out_dir / "PCM", pcm_list, max_bytes=max_pcm_bytes)
+    _emit_pct(65, "אורז וכותב דגימות PCM...")
+
+    def _on_pcm_progress(written: int, total_b: int, msg: str) -> None:
+        pct = 65 + int(35 * written / max(1, total_b))
+        _emit_pct(pct, msg)
+
+    total_pcm_disk = _write_pcm_dir(
+        out_dir / "PCM",
+        pcm_list,
+        max_bytes=max_pcm_bytes,
+        progress_cb=_on_pcm_progress if progress_cb is not None else None,
+    )
+    _emit_pct(100, "כתיבת ה-PCM הושלמה.")
 
     report.final_pcm_count = len(pcm_list)
     report.final_pcm_bytes = total_pcm_disk

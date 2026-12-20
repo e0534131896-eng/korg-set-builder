@@ -31,6 +31,7 @@ PCM_HEADER_SIZE = 66
 PCM_CHUNK_TAG = b"\x12\x00\x00\x18"
 PA600_MAX_PCM_BYTES = 96 * 1024 * 1024  # 96 MiB hardware cap
 PA600_MAX_PCM_BANKS = 99                # RAM01.PCM .. RAM99.PCM
+PA600_MAX_PCM_SAMPLES_PER_BANK = 256    # KORF TOC slot_index is 1 byte (0..255)
 
 
 class PcmParseError(ValueError):
@@ -134,17 +135,34 @@ def pack_pcm_banks(
             f"Pa600 limit of {max_total_bytes / (1024*1024):.2f} MiB"
         )
 
-    # Distribute into <= 99 banks (if total is large, scale target per bank)
+    # Distribute into <= 99 banks, max 256 samples per bank
     effective_target = max(target_bank_bytes, (total_payload // PA600_MAX_PCM_BANKS) + 1)
     buckets: List[List[PcmSample]] = [[]]
     cur_bytes = 0
     for s in samples:
         slen = len(s.raw_chunk_bytes)
-        if buckets[-1] and cur_bytes + slen > effective_target and len(buckets) < PA600_MAX_PCM_BANKS:
+        if len(buckets[-1]) >= PA600_MAX_PCM_SAMPLES_PER_BANK:
+            if len(buckets) >= PA600_MAX_PCM_BANKS:
+                raise PcmLimitExceededError(
+                    f"PCM sample count ({len(samples)}) exceeds Pa600 limit of "
+                    f"{PA600_MAX_PCM_BANKS * PA600_MAX_PCM_SAMPLES_PER_BANK} "
+                    f"({PA600_MAX_PCM_BANKS} banks x {PA600_MAX_PCM_SAMPLES_PER_BANK} samples)"
+                )
+            buckets.append([])
+            cur_bytes = 0
+        elif buckets[-1] and cur_bytes + slen > effective_target and len(buckets) < PA600_MAX_PCM_BANKS:
             buckets.append([])
             cur_bytes = 0
         buckets[-1].append(s)
         cur_bytes += slen
+
+    if len(buckets) > PA600_MAX_PCM_BANKS or any(
+        len(b) > PA600_MAX_PCM_SAMPLES_PER_BANK for b in buckets
+    ):
+        raise PcmLimitExceededError(
+            f"Packed PCM exceeds Pa600 bank limits (banks={len(buckets)}/{PA600_MAX_PCM_BANKS}, "
+            f"max_samples_per_bank={max((len(b) for b in buckets), default=0)}/{PA600_MAX_PCM_SAMPLES_PER_BANK})"
+        )
 
     out_files: List[tuple[str, bytes]] = []
     total_disk = 0

@@ -78,6 +78,13 @@ def test_favorite_bank_names_read_write_roundtrip(tmp_path: Path) -> None:
     re_read = read_favorite_bank_names(tmp_path / "TEST.SET")
     assert re_read == {"FAVORITE01.STY": "MySimcha", "FAVORITE04.STY": "HoraNew"}
 
+    from korg_pa.korf import parse_korf_file
+
+    kf = parse_korf_file(gbl_dir / "SETUP.GBL")
+    ge_entries = [e for e in kf.toc_entries if e.name == "GlobalEdit"]
+    assert len(ge_entries) == 1
+    assert ge_entries[0].extra_meta == b"\x03\x00\x00"
+
 
 def test_per_set_pa600_tabs_copy_exclude_rename_and_preview() -> None:
     app = _ensure_qapp()
@@ -96,17 +103,18 @@ def test_per_set_pa600_tabs_copy_exclude_rename_and_preview() -> None:
     src._props_panel._cb_dst_bank.setCurrentIndex(idx_fav4)
     src._props_panel._emit_source_action(True)
     assert win._target_bank_names.get("FAVORITE04.STY") == "Freilach"
+    assert "Freilach" in src._props_panel._cb_dst_bank.itemText(idx_fav4)
 
     fav1_count = sum(1 for it in win._source_items["NEWNAME"]["style"] if it.bank_file == "FAVORITE01.STY")
-    assert "#BBF7D0" in src._bank_btns[0][2].styleSheet()
+    assert "#CCE8E3" in src._bank_btns[0][2].styleSheet()
     assert "תוספת נטו לסט הסופי" in src._props_panel._body_lbl.text()
 
     # Exclude slot 0 on P1 -> Fav 1 bank & P1 page become partial (#FDE68A)
     src.select_page(0)
     src._on_slot_clicked(0)
     src._props_panel._emit_source_action(False)
-    assert "#FDE68A" in src._bank_btns[0][2].styleSheet()
-    assert "#FDE68A" in src._page_btns[0].styleSheet()
+    assert "#F3E5C3" in src._bank_btns[0][2].styleSheet()
+    assert "#F3E5C3" in src._page_btns[0].styleSheet()
 
     style_ops, _, _, _ = win.collect_build_ops()
     assert len(style_ops["NEWNAME"][0]) == fav1_count - 1
@@ -396,4 +404,174 @@ def test_set_browser_dialog_import_and_export_progress(tmp_path: Path) -> None:
     assert exp._progress_bar.value() == 50
     assert "מעבד מקצבים" in exp._progress_lbl.text()
     exp.close()
+    app.processEvents()
+
+
+def test_batch_sts_mask_and_override_page_and_bank(tmp_path: Path) -> None:
+    app = _ensure_qapp()
+    win = SetBuilderMvpWindow(autosave_path=tmp_path / "autosave.korgproj", enable_autosave=False)
+    win.add_set_folder(SETS_ROOT / "NEWNAME.SET", set_name_hint="NEWNAME")
+    win._on_set_base_set("NEWNAME")
+
+    final = win._organ_preview
+    pp = final._props_panel
+    card = pp._sts_card
+    final.select_kind("style")
+    final.select_bank("FAVORITE01.STY")
+    final.select_page(0)
+
+    # Page scope: STS batch card is visible and both mask & override sections are shown
+    assert card.isHidden() is False
+    assert card._batch_mask_widget.isHidden() is False
+    assert card._ov_widget.isHidden() is False
+
+    page_keys = [
+        k for k, e in win._selections.items()
+        if k[1] == "style" and e.dst_bank == "FAVORITE01.STY" and 0 <= e.dst_slot < 8
+    ]
+    assert len(page_keys) > 0
+
+    # Turn off STS3 & STS4 for the whole page
+    card._batch_sts_pills[2].setChecked(False)
+    card._batch_sts_pills[3].setChecked(False)
+    card._on_apply_batch_mask()
+    for k in page_keys:
+        assert win._selections[k].sts_mask == ("STS1", "STS2")
+
+    # Bank scope: apply STS1 override from first available Perf, then reset all
+    final.select_bank("FAVORITE01.STY")
+    assert card.isHidden() is False
+    bank_keys = [
+        k for k, e in win._selections.items()
+        if k[1] == "style" and e.dst_bank == "FAVORITE01.STY"
+    ]
+    first_perf = win._source_items["NEWNAME"]["perf"][0]
+    perf_ref = ("NEWNAME", first_perf.bank_file.upper(), first_perf.slot_index)
+    final._on_props_batch_sts_override_requested("STS1", perf_ref)
+    for k in bank_keys:
+        e = win._selections[k]
+        if not e.item.format_name or e.item.format_name == "PerfV1.0":
+            assert e.sts_overrides.get("STS1") == perf_ref
+
+    final._on_props_batch_sts_override_requested("STS1", None)
+    for k in bank_keys:
+        assert "STS1" not in win._selections[k].sts_overrides
+
+    win._dirty = False
+    win.close()
+    app.processEvents()
+
+
+def test_remove_set_keep_auto_cleanup_and_remove_all(tmp_path: Path) -> None:
+    app = _ensure_qapp()
+    win = SetBuilderMvpWindow(autosave_path=tmp_path / "autosave.korgproj", enable_autosave=False)
+    win.add_set_folder(SETS_ROOT / "NEWNAME.SET", set_name_hint="NEWNAME")
+    assert win._tabs.count() == 2
+
+    # Copy one style and add an STS override referencing NEWNAME
+    win._on_source_item_action("NEWNAME", "style", 0, "FAVORITE01.STY", 0, ("STS1", "STS2", "STS3", "STS4"), True)
+    sel_key = next(iter(win._selections))
+    first_perf = win._source_items["NEWNAME"]["perf"][0]
+    win._selections[sel_key].sts_overrides["STS1"] = ("NEWNAME", first_perf.bank_file.upper(), first_perf.slot_index)
+
+    # 1. Remove with mode="keep": tab disappears, items & source_dir stay for export
+    assert win.remove_set("NEWNAME", mode="keep") is True
+    assert win._tabs.count() == 1
+    assert "NEWNAME" not in win._source_previews
+    assert "NEWNAME" in win._hidden_source_sets
+    assert "NEWNAME" in win._source_dirs
+    assert len(win._selections) == 1
+    assert "מוסתרים לייצוא" in win._sources_lbl.text()
+
+    # Removing the last copied item auto-cleans the hidden set reference
+    win._on_target_item_removed("style", 0)
+    assert "NEWNAME" not in win._hidden_source_sets
+    assert "NEWNAME" not in win._source_dirs
+
+    # 2. Re-add, copy item, then remove with mode="remove_all": everything cleared
+    win.add_set_folder(SETS_ROOT / "NEWNAME.SET", set_name_hint="NEWNAME")
+    win._on_source_item_action("NEWNAME", "style", 0, "FAVORITE01.STY", 0, ("STS1", "STS2", "STS3", "STS4"), True)
+    assert win.remove_set("NEWNAME", mode="remove_all") is True
+    assert win._tabs.count() == 1
+    assert len(win._selections) == 0
+    assert "NEWNAME" not in win._source_dirs
+    assert "NEWNAME" not in win._source_previews
+
+    win._dirty = False
+    win.close()
+    app.processEvents()
+
+
+def test_weighted_export_progress_monotonic_with_pcm_phase(tmp_path: Path) -> None:
+    from korg_pa.editor import ImportStylesOp, commit_edit_session
+    from korg_pa.performance import parse_sty_performances
+
+    src_stys = parse_sty_performances(SETS_ROOT / "NEWNAME.SET" / "STYLE" / "FAVORITE01.STY")
+    st = src_stys[0]
+    events = []
+    out_dir = tmp_path / "prog_out.SET"
+    commit_edit_session(
+        None,
+        [ImportStylesOp(SETS_ROOT / "NEWNAME.SET", ((st.source_file, st.slot_index),), (("USER01.STY", 0),))],
+        out_dir,
+        progress_cb=lambda cur, tot, msg: events.append((cur / max(1, tot), msg)),
+    )
+    assert len(events) >= 4
+    pcts = [p for p, _ in events]
+    assert pcts == sorted(pcts), f"Progress must be monotonic: {events}"
+    assert pcts[0] < 0.2
+    assert pcts[-1] == 1.0
+    msgs = " | ".join(m for _, m in events)
+    assert "PCM" in msgs
+
+
+def test_undo_redo_editing_and_reset_on_remove_set(tmp_path: Path) -> None:
+    app = _ensure_qapp()
+    win = SetBuilderMvpWindow(autosave_path=tmp_path / "autosave.korgproj", enable_autosave=False)
+    win.add_set_folder(SETS_ROOT / "NEWNAME.SET", set_name_hint="NEWNAME")
+
+    # Initial empty state has nothing to undo/redo
+    assert win.undo() is False
+    assert win.redo() is False
+
+    # 1. Add style -> 2. Rename -> 3. Tempo override -> 4. STS mask change
+    win._on_source_item_action("NEWNAME", "style", 0, "FAVORITE01.STY", 0, ("STS1", "STS2", "STS3", "STS4"), True)
+    sel_key = next(iter(win._selections))
+    win._on_target_item_renamed("style", 0, "MyRenamed")
+    win._on_target_tempo_changed(0, 145)
+    win._on_target_item_sts_changed("style", 0, ("STS1", "STS3"))
+
+    # Undo STS mask
+    assert win.undo() is True
+    assert win._selections[sel_key].sts_mask == ("STS1", "STS2", "STS3", "STS4")
+    # Undo tempo override
+    assert win.undo() is True
+    assert win._selections[sel_key].tempo_override is None
+    # Undo rename
+    assert win.undo() is True
+    assert win._selections[sel_key].custom_name is None
+    # Undo add
+    assert win.undo() is True
+    assert len(win._selections) == 0
+    assert win.undo() is False
+
+    # Redo add + rename
+    assert win.redo() is True
+    assert sel_key in win._selections
+    assert win.redo() is True
+    assert win._selections[sel_key].custom_name == "MyRenamed"
+
+    # New edit after undo clears redo stack
+    win._on_target_bank_name_changed("FAVORITE01.STY", "CustomFav1")
+    assert win.redo() is False
+    assert win.undo() is True
+    assert "FAVORITE01.STY" not in win._target_bank_names
+
+    # Removing source set with remove_all resets undo history (no dangling refs)
+    assert win.remove_set("NEWNAME", mode="remove_all") is True
+    assert win.undo() is False
+    assert win.redo() is False
+
+    win._dirty = False
+    win.close()
     app.processEvents()

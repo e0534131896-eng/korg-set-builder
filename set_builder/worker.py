@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 from pathlib import Path
-import sys
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
@@ -97,7 +97,6 @@ class BuildWorker(QThread):
 
     def run(self) -> None:
         buf = io.StringIO()
-        old_stdout = sys.stdout
         try:
             pending_ops = []
             for sn, (src_refs, dst_refs) in self._style_ops.items():
@@ -143,7 +142,7 @@ class BuildWorker(QThread):
                 pending_ops.append(RenamePadOp(bf, sl, nm))
 
             def _on_progress(cur: int, total: int, msg: str) -> None:
-                scaled = int(85 * cur / max(1, total))
+                scaled = int(75 * cur / max(1, total))
                 self.progress_changed.emit(scaled, 100, msg)
 
             report = commit_edit_session(
@@ -152,25 +151,33 @@ class BuildWorker(QThread):
                 out_dir=self._out_dir,
                 progress_cb=_on_progress,
             )
-            self.progress_changed.emit(88, 100, "מעדכן הגדרות STS ושמות בנקים...")
+            self.progress_changed.emit(77, 100, "מעדכן הגדרות STS ושמות בנקים...")
             for perf_sn, ov_list in self._sts_overrides_by_perf_set.items():
                 if ov_list:
                     apply_style_sts_overrides(report.output_dir, self._source_map[perf_sn], ov_list)
             if self._target_bank_names:
                 write_favorite_bank_names(report.output_dir, self._target_bank_names)
 
-            self.progress_changed.emit(93, 100, "מאמת את תקינות הסט שנבנה...")
-            sys.stdout = buf
-            ok = verify_built_set(
-                report.output_dir,
-                self._source_map,
-                DEFAULT_SETS_ROOT,
-                self._style_ops,
-                self._pad_ops,
-                style_sts_masks=self._style_sts_masks,
-                perf_ops=self._perf_ops,
-            )
-            sys.stdout = old_stdout
+            self.progress_changed.emit(82, 100, "מאמת את תקינות הסט שנבנה...")
+            expected_style_names = {(bf.upper(), sl): nm for bf, sl, nm in self._style_renames}
+            expected_perf_names = {(bf.upper(), sl): nm for bf, sl, nm in self._perf_renames}
+            sts_override_sections: Dict[Tuple[str, int], Set[str]] = {}
+            for ov_list in self._sts_overrides_by_perf_set.values():
+                for tgt_bank, tgt_slot, sts_sec, _p_bf, _p_sl in ov_list:
+                    sts_override_sections.setdefault((tgt_bank.upper(), tgt_slot), set()).add(sts_sec)
+            with contextlib.redirect_stdout(buf):
+                ok = verify_built_set(
+                    report.output_dir,
+                    self._source_map,
+                    DEFAULT_SETS_ROOT,
+                    self._style_ops,
+                    self._pad_ops,
+                    style_sts_masks=self._style_sts_masks,
+                    perf_ops=self._perf_ops,
+                    expected_style_names=expected_style_names or None,
+                    expected_perf_names=expected_perf_names or None,
+                    sts_override_sections=sts_override_sections or None,
+                )
             n_styles = sum(len(v[0]) for v in self._style_ops.values())
             n_perfs = sum(len(v[0]) for v in self._perf_ops.values())
             n_pads = sum(len(v[0]) for v in self._pad_ops.values())
@@ -187,5 +194,4 @@ class BuildWorker(QThread):
             self.progress_changed.emit(100, 100, "הבנייה והאימות הושלמו!" if ok else "אימות הסט נכשל")
             self.finished_report.emit(ok, summary)
         except Exception as exc:
-            sys.stdout = old_stdout
             self.finished_report.emit(False, f"שגיאה בבניית הסט: {exc}")

@@ -10,6 +10,10 @@ from typing import Dict, List
 from .korf import KorfFile, parse_korf_file
 
 PA600_PCM_LIMIT_BYTES = 96 * 1024 * 1024  # 96 MiB hardware limit
+KNOWN_KORG_EXTENSIONS = frozenset({
+    ".STY", ".PRF", ".PAD", ".PCG", ".KMP", ".PCM",
+    ".GBL", ".AUD", ".MPR", ".QTP", ".SBD", ".SBL",
+})
 
 
 @dataclass
@@ -46,8 +50,10 @@ def inspect_set(set_dir: Path | str) -> SetSummary:
     for fp in sorted(root.rglob("*")):
         if not fp.is_file():
             continue
+        if fp.suffix.upper() not in KNOWN_KORG_EXTENSIONS:
+            continue
         rel = fp.relative_to(root)
-        top_folder = rel.parts[0] if len(rel.parts) > 1 else "."
+        top_folder = rel.parts[0].upper() if len(rel.parts) > 1 else "."
         kf = parse_korf_file(fp)
         files_by_folder.setdefault(top_folder, []).append(kf)
 

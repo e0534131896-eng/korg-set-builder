@@ -21,7 +21,6 @@ import uuid
 from .dependency_graph import SetDependencyGraph
 from .korf import KorfBuildItem, build_korf_bytes, parse_korf_file
 from .merger import (
-    MergeError,
     MergeReport,
     PAD_BANK_IDS,
     PERF_BANK_IDS,
@@ -36,10 +35,6 @@ from .merger import (
     _safe_rmtree,
     _write_bytes,
     clean_unused_pcm,
-    merge_pads_into_set,
-    merge_performances_into_set,
-    merge_sounds_into_set,
-    merge_styles_into_set,
 )
 from .oc31 import decompress_oc3x
 from .pcm import PA600_MAX_PCM_BYTES
@@ -175,12 +170,6 @@ EditOperation = Union[
     DeletePerfOp,
     MovePerfOp,
     RenamePadOp,
-    RenameSoundOp,
-    DeleteSoundOp,
-    MoveSoundOp,
-    RenamePerfOp,
-    DeletePerfOp,
-    MovePerfOp,
     ImportStylesOp,
     ImportPerformancesOp,
     ImportSoundsOp,
@@ -303,6 +292,7 @@ def estimate_session_ram(
             import_sound_ops.append(op)
 
     # Determine unused PCM in base_graph
+    has_imports = bool(import_style_ops or import_perf_ops or import_sound_ops)
     used_pcm_ids: Set[int] = set()
     if base_graph is not None:
         for key, snd in base_graph.sounds_by_key.items():
@@ -318,11 +308,15 @@ def estimate_session_ram(
             if sid not in used_pcm_ids
         )
         known_ids: Set[int] = set(used_pcm_ids) if clean_requested else set(base_graph.pcm_by_id.keys())
-        known_fps: Set[bytes] = {
-            _audio_fingerprint(p)
-            for sid, p in base_graph.pcm_by_id.items()
-            if sid in known_ids
-        }
+        known_fps: Set[bytes] = (
+            {
+                _audio_fingerprint(p)
+                for sid, p in base_graph.pcm_by_id.items()
+                if sid in known_ids
+            }
+            if has_imports
+            else set()
+        )
     else:
         unused_bytes = 0
         known_ids = set()
@@ -338,9 +332,13 @@ def estimate_session_ram(
             local_donor_cache[dpath] = dg
         return dg
 
-    def _accumulate_perf_pcm(dg: SetDependencyGraph, perf: PerformanceInfo) -> None:
+    def _accumulate_perf_pcm(
+        dg: SetDependencyGraph,
+        perf: PerformanceInfo,
+        include_sections: Optional[Set[str]] = None,
+    ) -> None:
         nonlocal added_bytes
-        pdeps = dg.resolve_performance_dependencies(perf)
+        pdeps = dg.resolve_performance_dependencies(perf, include_sections=include_sections)
         for pcm in pdeps.pcm_samples:
             if pcm.sample_id in known_ids:
                 continue
@@ -354,10 +352,16 @@ def estimate_session_ram(
     for imp in import_style_ops:
         dg = _get_donor(Path(imp.donor_dir))
         styles_by_key = {(st.source_file.upper(), st.slot_index): st for st in dg.styles}
-        for fname, slot in imp.style_refs:
+        for idx_s, (fname, slot) in enumerate(imp.style_refs):
             st = styles_by_key.get((fname.upper(), slot))
             if st is not None:
-                _accumulate_perf_pcm(dg, st)
+                mask = (
+                    imp.style_sts_masks[idx_s]
+                    if imp.style_sts_masks is not None and idx_s < len(imp.style_sts_masks)
+                    else None
+                )
+                inc_secs = {"Accompany", *mask} if mask is not None else None
+                _accumulate_perf_pcm(dg, st, include_sections=inc_secs)
 
     for imp_p in import_perf_ops:
         dg = _get_donor(Path(imp_p.donor_dir))
@@ -610,6 +614,9 @@ def _apply_local_edits(set_dir: Path, ops: Sequence[EditOperation]) -> None:
                 if b not in sbanks or op.slot_index not in sbanks[b]:
                     raise EditError(f"Sound {b}[{op.slot_index}] not found for delete.")
                 del sbanks[b][op.slot_index]
+                orig_key = origin_of.pop((b, op.slot_index), None)
+                if orig_key is not None:
+                    pcs_remap.pop(orig_key, None)
             elif isinstance(op, MoveSoundOp):
                 sb, db = op.src_bank.upper(), op.dst_bank.upper()
                 if sb not in sbanks or op.src_slot not in sbanks[sb]:
@@ -720,19 +727,82 @@ def commit_edit_session(
         agg_report = MergeReport(output_dir=out_path)
         current_dir: Optional[Path] = None
 
-        def _op_weight(op: EditOperation) -> int:
+        # Consolidate import ops sharing the same resolved donor_dir (first-seen order)
+        donor_batches: Dict[Path, Dict[str, list]] = {}
+        for op in import_ops:
+            dkey = Path(op.donor_dir).resolve()
+            batch = donor_batches.get(dkey)
+            if batch is None:
+                batch = {
+                    "style_refs": [],
+                    "style_target_slots": [],
+                    "style_sts_masks": [],
+                    "style_tempos": [],
+                    "perf_refs": [],
+                    "perf_target_slots": [],
+                    "sound_refs": [],
+                    "pad_refs": [],
+                    "pad_target_slots": [],
+                    "pad_volumes": [],
+                    "pad_volume_scales": [],
+                }
+                donor_batches[dkey] = batch
             if isinstance(op, ImportStylesOp):
-                return max(1, len(op.style_refs) + 2)
-            if isinstance(op, ImportPerformancesOp):
-                return max(1, len(op.perf_refs) + 2)
-            if isinstance(op, ImportSoundsOp):
-                return max(1, len(op.sound_refs) + 2)
-            if isinstance(op, ImportPadsOp):
-                return max(1, len(op.pad_refs) + 2)
-            return 1
+                n = len(op.style_refs)
+                batch["style_refs"].extend(op.style_refs)
+                for i in range(n):
+                    batch["style_target_slots"].append(
+                        op.target_slots[i] if i < len(op.target_slots) else None
+                    )
+                    batch["style_sts_masks"].append(
+                        op.style_sts_masks[i]
+                        if (op.style_sts_masks is not None and i < len(op.style_sts_masks))
+                        else None
+                    )
+                    batch["style_tempos"].append(
+                        op.style_tempos[i]
+                        if (op.style_tempos is not None and i < len(op.style_tempos))
+                        else None
+                    )
+            elif isinstance(op, ImportPerformancesOp):
+                n = len(op.perf_refs)
+                batch["perf_refs"].extend(op.perf_refs)
+                for i in range(n):
+                    batch["perf_target_slots"].append(
+                        op.target_slots[i] if i < len(op.target_slots) else None
+                    )
+            elif isinstance(op, ImportSoundsOp):
+                batch["sound_refs"].extend(op.sound_refs)
+            else:
+                n = len(op.pad_refs)
+                batch["pad_refs"].extend(op.pad_refs)
+                for i in range(n):
+                    batch["pad_target_slots"].append(
+                        op.target_slots[i] if i < len(op.target_slots) else None
+                    )
+                    batch["pad_volumes"].append(
+                        op.pad_volumes[i] if i < len(op.pad_volumes) else None
+                    )
+                    batch["pad_volume_scales"].append(
+                        op.pad_volume_scales[i] if i < len(op.pad_volume_scales) else None
+                    )
 
-        grand_total = sum(_op_weight(op) for op in import_ops) + (1 if clean_requested else 0) + 1
+        def _batch_weight(batch: Dict[str, list]) -> int:
+            total_refs = (
+                len(batch["style_refs"])
+                + len(batch["perf_refs"])
+                + len(batch["sound_refs"])
+                + len(batch["pad_refs"])
+            )
+            return max(1, total_refs + 2)
+
+        grand_total = (
+            sum(_batch_weight(b) for b in donor_batches.values())
+            + (1 if clean_requested else 0)
+            + 1
+        )
         completed_units = 0
+        last_reported = 0
 
         if base_path is not None:
             shutil.copytree(base_path, work_a)
@@ -740,65 +810,56 @@ def commit_edit_session(
             current_dir = work_a
             if local_ops:
                 _apply_local_edits(current_dir, local_ops)
-        elif not import_ops:
+        elif not donor_batches:
             raise EditError("Cannot save an empty new SET with no imported items.")
 
-        for imp in import_ops:
+        for dkey, batch in donor_batches.items():
             next_dir = work_b if current_dir == work_a else work_a
-            op_units = _op_weight(imp)
+            op_units = _batch_weight(batch)
             base_offset = completed_units
 
-            def _sub_cb(cur: int, tot: int, msg: str, _off: int = base_offset) -> None:
+            def _sub_cb(
+                cur: int, tot: int, msg: str, _off: int = base_offset, _units: int = op_units
+            ) -> None:
+                nonlocal last_reported
                 if progress_cb is not None:
-                    progress_cb(min(_off + cur, grand_total), grand_total, msg)
+                    frac = max(0.0, min(1.0, cur / max(1, tot)))
+                    scaled_cur = min(_off + int(round(_units * frac)), grand_total)
+                    if scaled_cur < last_reported:
+                        scaled_cur = last_reported
+                    last_reported = scaled_cur
+                    progress_cb(scaled_cur, grand_total, msg)
 
-            if isinstance(imp, ImportStylesOp):
-                rep = _merge_core(
-                    base_dir=current_dir,
-                    donor_dir=imp.donor_dir,
-                    style_refs=imp.style_refs,
-                    style_target_slots=imp.target_slots,
-                    style_sts_masks=imp.style_sts_masks,
-                    style_tempos=imp.style_tempos,
-                    out_dir=next_dir,
-                    max_pcm_bytes=max_pcm_bytes,
-                    progress_cb=_sub_cb if progress_cb is not None else None,
-                )
-            elif isinstance(imp, ImportPerformancesOp):
-                rep = _merge_core(
-                    base_dir=current_dir,
-                    donor_dir=imp.donor_dir,
-                    style_refs=(),
-                    perf_refs=imp.perf_refs,
-                    perf_target_slots=imp.target_slots,
-                    out_dir=next_dir,
-                    max_pcm_bytes=max_pcm_bytes,
-                    progress_cb=_sub_cb if progress_cb is not None else None,
-                )
-            elif isinstance(imp, ImportSoundsOp):
-                rep = _merge_core(
-                    base_dir=current_dir,
-                    donor_dir=imp.donor_dir,
-                    style_refs=(),
-                    sound_refs=imp.sound_refs,
-                    out_dir=next_dir,
-                    max_pcm_bytes=max_pcm_bytes,
-                    progress_cb=_sub_cb if progress_cb is not None else None,
-                )
-            else:
-                rep = _merge_core(
-                    base_dir=current_dir,
-                    donor_dir=imp.donor_dir,
-                    style_refs=(),
-                    pad_refs=imp.pad_refs,
-                    pad_target_slots=imp.target_slots,
-                    pad_volumes=imp.pad_volumes,
-                    pad_volume_scales=imp.pad_volume_scales,
-                    out_dir=next_dir,
-                    max_pcm_bytes=max_pcm_bytes,
-                    progress_cb=_sub_cb if progress_cb is not None else None,
-                )
+            sts_masks_arg = (
+                batch["style_sts_masks"]
+                if any(m is not None for m in batch["style_sts_masks"])
+                else None
+            )
+            tempos_arg = (
+                batch["style_tempos"]
+                if any(t is not None for t in batch["style_tempos"])
+                else None
+            )
+            rep = _merge_core(
+                base_dir=current_dir,
+                donor_dir=dkey,
+                style_refs=batch["style_refs"],
+                perf_refs=batch["perf_refs"],
+                sound_refs=batch["sound_refs"],
+                pad_refs=batch["pad_refs"],
+                style_target_slots=batch["style_target_slots"],
+                style_sts_masks=sts_masks_arg,
+                style_tempos=tempos_arg,
+                perf_target_slots=batch["perf_target_slots"],
+                pad_target_slots=batch["pad_target_slots"],
+                pad_volumes=batch["pad_volumes"],
+                pad_volume_scales=batch["pad_volume_scales"],
+                out_dir=next_dir,
+                max_pcm_bytes=max_pcm_bytes,
+                progress_cb=_sub_cb if progress_cb is not None else None,
+            )
             completed_units += op_units
+            last_reported = max(last_reported, min(completed_units, grand_total))
             agg_report.styles_copied += rep.styles_copied
             agg_report.performances_copied += rep.performances_copied
             agg_report.pads_copied += rep.pads_copied
@@ -821,7 +882,8 @@ def commit_edit_session(
 
         if clean_requested:
             if progress_cb is not None:
-                progress_cb(completed_units, grand_total, "Cleaning unused PCM...")
+                last_reported = max(last_reported, min(completed_units, grand_total))
+                progress_cb(last_reported, grand_total, "Cleaning unused PCM...")
             next_dir = work_b if current_dir == work_a else work_a
             rep = clean_unused_pcm(
                 src_set=current_dir,
@@ -833,10 +895,12 @@ def commit_edit_session(
             agg_report.final_pcm_bytes = rep.final_pcm_bytes
             current_dir = next_dir
             completed_units += 1
+            last_reported = max(last_reported, min(completed_units, grand_total))
 
         # Verify structural integrity of staged .SET before committing
         if progress_cb is not None:
-            progress_cb(completed_units, grand_total, "Validation: verifying output .SET...")
+            last_reported = max(last_reported, min(completed_units, grand_total))
+            progress_cb(last_reported, grand_total, "Validation: verifying output .SET...")
         verified_g = SetDependencyGraph(current_dir)
         if agg_report.final_pcm_count == 0 and verified_g.pcm_by_id:
             agg_report.final_pcm_count = len(verified_g.pcm_by_id)
@@ -849,13 +913,27 @@ def commit_edit_session(
 
         # Create backup if overwriting base_dir in-place
         if out_path == base_path:
-            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
             backup_path = base_path.parent / f"{base_path.name}.backup_{stamp}"
             shutil.copytree(base_path, backup_path)
             _make_writable_tree(backup_path)
 
-        _safe_rmtree(out_path)
-        shutil.move(str(current_dir), str(out_path))
+        old_backup_tmp: Optional[Path] = None
+        if out_path.exists():
+            _make_writable_tree(out_path)
+            old_backup_tmp = out_path.parent / f".korg_old_{uid}"
+            out_path.rename(old_backup_tmp)
+        try:
+            shutil.move(str(current_dir), str(out_path))
+        except Exception:
+            if old_backup_tmp is not None and old_backup_tmp.exists() and not out_path.exists():
+                try:
+                    old_backup_tmp.rename(out_path)
+                except OSError:
+                    pass
+            raise
+        if old_backup_tmp is not None:
+            _safe_rmtree(old_backup_tmp)
         if progress_cb is not None:
             progress_cb(grand_total, grand_total, "Build complete.")
         return agg_report

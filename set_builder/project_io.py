@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
+from .clipboard_ops import SelectionKey
 from .models import STS_SECTIONS, SelectedEntry
 
 
@@ -29,7 +31,7 @@ def parse_source_sts_pref_key(key: str) -> Optional[Tuple[str, str, int]]:
 def save_builder_project(
     path: Path,
     source_dirs: Dict[str, Path],
-    selections: Dict[Tuple[str, str, int], SelectedEntry],
+    selections: Dict[SelectionKey, SelectedEntry],
     target_bank_names: Dict[str, str],
     auto_relocate_perfs: bool,
     auto_relocate_pads: bool,
@@ -37,7 +39,8 @@ def save_builder_project(
 ) -> None:
     """Serialize current Set Builder state to a UTF-8 JSON project file."""
     sel_list: List[Dict[str, Any]] = []
-    for (sn, kind, _idx), entry in selections.items():
+    for key, entry in selections.items():
+        sn, kind = key[0], key[1]
         it = entry.item
         sel_list.append(
             {
@@ -73,7 +76,14 @@ def save_builder_project(
         "source_sts_prefs": encoded_prefs,
         "selections": sel_list,
     }
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(path.name + ".tmp")
+    try:
+        tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def load_builder_project(path: Path) -> Dict[str, Any]:

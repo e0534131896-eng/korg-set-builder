@@ -38,7 +38,10 @@ jobs:
 
       - name: Build Python embeddable + Zstandard portable packages
         shell: pwsh
-        run: ./packaging/build_embed.ps1 -PythonVersion "3.13.3"
+        run: |
+          $ver = "${{ github.ref_name }}"
+          if ($ver -match '^v(.+)$') { $ver = $Matches[1] } else { $ver = "0.1.0" }
+          ./packaging/build_embed.ps1 -PythonVersion "3.13.3" -AppVersion $ver
 
       - name: Locate or install Inno Setup
         shell: pwsh

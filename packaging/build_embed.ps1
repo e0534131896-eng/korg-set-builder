@@ -1,6 +1,7 @@
 param(
     [string]$PythonVersion = "3.13.3",
-    [string]$OutputDir = "dist"
+    [string]$OutputDir = "dist",
+    [string]$AppVersion = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -42,7 +43,7 @@ import site
 "@ | Set-Content -Path $PthFile.FullName -Encoding ASCII
 
 Write-Host "Installing runtime dependencies into embeddable site-packages..."
-python -m pip install --no-warn-script-location --upgrade -r (Join-Path $RepoRoot "requirements.txt") --target $SitePackages
+python -m pip install --no-warn-script-location --upgrade --python-version 3.13 --only-binary=:all: --platform win_amd64 -r (Join-Path $RepoRoot "requirements.txt") --target $SitePackages
 if ($LASTEXITCODE -ne 0) {
     throw "pip install failed with exit code $LASTEXITCODE"
 }
@@ -56,37 +57,51 @@ foreach ($pkg in @("korg_pa", "set_builder")) {
 }
 Copy-Item -Path (Join-Path $RepoRoot "set_builder_mvp.py") -Destination $StageDir -Force
 
+# Stamp version from -AppVersion or latest git tag so About dialog works without .git
+if (-not $AppVersion) {
+    $gitTag = (& git -C $RepoRoot describe --tags --abbrev=0 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $gitTag) {
+        $AppVersion = $gitTag.Trim()
+    }
+}
+if ($AppVersion) {
+    $AppVersion = $AppVersion -replace '^v', ''
+    [System.IO.File]::WriteAllText((Join-Path $StageDir "set_builder\VERSION"), $AppVersion, [System.Text.UTF8Encoding]::new($false))
+}
+
 # Create ASCII portable launcher that starts pythonw.exe without keeping a console open
 @"
 @echo off
 start "" "%~dp0python\pythonw.exe" "%~dp0set_builder_mvp.py"
 "@ | Set-Content -Path (Join-Path $StageDir "Launch_Korg_Set_Builder.bat") -Encoding ASCII
 
+$DistChannelFile = Join-Path $StageDir "set_builder\DIST_CHANNEL"
+
 # 1) Create Zstandard portable archive (.tar.zst) using Python zstandard
+[System.IO.File]::WriteAllText($DistChannelFile, "portable", [System.Text.UTF8Encoding]::new($false))
 $TarZstPath = Join-Path $DistRoot "KorgSetBuilder-Portable.tar.zst"
 if (Test-Path $TarZstPath) {
     Remove-Item -Force $TarZstPath
 }
 Write-Host "Creating Zstandard portable archive: $TarZstPath"
 python -c @"
-import pathlib, tarfile, zstandard
-stage = pathlib.Path(r'$StageDir')
-out = pathlib.Path(r'$TarZstPath')
+import pathlib, sys, tarfile, zstandard
+stage = pathlib.Path(sys.argv[1])
+out = pathlib.Path(sys.argv[2])
 cctx = zstandard.ZstdCompressor(level=19, threads=-1)
 with out.open('wb') as f:
     with cctx.stream_writer(f) as zf:
         with tarfile.open(fileobj=zf, mode='w|') as tf:
             tf.add(stage, arcname='KorgSetBuilder')
-"@
+"@ $StageDir $TarZstPath
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to create $TarZstPath"
 }
 
-# 2) Create Zstandard self-extracting Portable EXE using 7-Zip-Zstandard if available
+# 2) Create Zstandard self-extracting Portable EXE (extracts to Temp, runs app, deletes Temp on exit)
 $SevenZipDirs = @(
     "C:\Program Files\7-Zip-Zstandard",
-    "C:\Program Files (x86)\7-Zip-Zstandard",
-    "C:\Program Files\7-Zip"
+    "C:\Program Files (x86)\7-Zip-Zstandard"
 )
 $SevenZipExe = $null
 $SevenZipDir = $null
@@ -106,6 +121,7 @@ if ($SevenZipExe) {
     if (Test-Path $PortableExe) { Remove-Item -Force $PortableExe }
 
     Write-Host "Compressing Portable 7z with Zstandard ($SevenZipExe)..."
+    [System.IO.File]::WriteAllText($DistChannelFile, "portable-sfx", [System.Text.UTF8Encoding]::new($false))
     Push-Location $StageDir
     & $SevenZipExe a -t7z -m0=zstd -mx19 $Portable7z * | Out-Host
     $rc = $LASTEXITCODE
@@ -114,53 +130,71 @@ if ($SevenZipExe) {
         throw "7z zstd compression failed with exit code $rc"
     }
 
+    # Require a Zstd-enabled installer SFX stub (7zS.sfx preferred: static CRT, no VCRUNTIME dependency).
+    # Never fall back to plain 7z.sfx (which only extracts without running or cleaning up Temp).
     $SfxModule = $null
-    $IsInstallerSfx = $false
-    foreach ($sfxName in @("7zSD.sfx", "7zS2.sfx", "7zS.sfx", "7z.sfx")) {
+    foreach ($sfxName in @("7zS.sfx", "7zSD.sfx")) {
         $sfxCand = Join-Path $SevenZipDir $sfxName
         if (Test-Path $sfxCand) {
             $SfxModule = $sfxCand
-            $IsInstallerSfx = ($sfxName -ne "7z.sfx")
             break
         }
     }
 
-    if ($SfxModule) {
-        Write-Host "Building Portable SFX EXE using $SfxModule ..."
-        $Parts = @($SfxModule)
-        $SfxConfig = $null
-        if ($IsInstallerSfx) {
-            $SfxConfig = Join-Path $DistRoot "sfx_config.txt"
-            @"
-;!@Install@!UTF-8!
-Title="Korg Set Builder"
-RunProgram="python\\pythonw.exe set_builder_mvp.py"
-;!@InstallEnd@!
-"@ | Set-Content -Path $SfxConfig -Encoding UTF8
-            $Parts += $SfxConfig
+    if (-not $SfxModule) {
+        $SfxSetupUrl = "https://github.com/mcmilk/7-Zip-zstd/releases/download/v25.01-v1.5.7-R3/Sfx-Setup-x64.7z"
+        $SfxSetupSha256 = "B3A748D6863D5F34A927D1A2BC562AFC916780498CC8CBE559848B8BD1087E28"
+        $SfxSetupArchive = Join-Path $DistRoot "Sfx-Setup-x64.7z"
+        $SfxExtractDir = Join-Path $DistRoot "sfx-setup"
+        if (-not (Test-Path $SfxSetupArchive)) {
+            Write-Host "Downloading Zstd installer SFX stub from $SfxSetupUrl ..."
+            Invoke-WebRequest -Uri $SfxSetupUrl -OutFile $SfxSetupArchive
         }
-        $Parts += $Portable7z
-
-        $outStream = [System.IO.File]::Create($PortableExe)
-        try {
-            foreach ($part in $Parts) {
-                $inStream = [System.IO.File]::OpenRead($part)
-                try { $inStream.CopyTo($outStream) } finally { $inStream.Dispose() }
+        $actualHash = (Get-FileHash -Path $SfxSetupArchive -Algorithm SHA256).Hash
+        if ($actualHash -ne $SfxSetupSha256) {
+            throw "SHA256 mismatch for $SfxSetupArchive (expected $SfxSetupSha256, got $actualHash)"
+        }
+        if (Test-Path $SfxExtractDir) { Remove-Item -Recurse -Force $SfxExtractDir }
+        & $SevenZipExe x $SfxSetupArchive "-o$SfxExtractDir" -y | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to extract $SfxSetupArchive"
+        }
+        foreach ($sfxName in @("7zS.sfx", "7zSD.sfx")) {
+            $sfxCand = Join-Path $SfxExtractDir $sfxName
+            if (Test-Path $sfxCand) {
+                $SfxModule = $sfxCand
+                break
             }
-        } finally {
-            $outStream.Dispose()
         }
-
-        if ($SfxConfig -and (Test-Path $SfxConfig)) { Remove-Item -Force $SfxConfig }
-        if (-not (Test-Path $PortableExe)) {
-            throw "Failed to assemble $PortableExe"
-        }
-        Remove-Item -Force $Portable7z
-    } else {
-        throw "No .sfx module found in $SevenZipDir; cannot build Portable EXE."
     }
+
+    if (-not $SfxModule) {
+        throw "No Zstd-enabled installer SFX module (7zS.sfx / 7zSD.sfx) available; cannot build Portable EXE."
+    }
+
+    Write-Host "Building Portable SFX EXE using $SfxModule ..."
+    $SfxConfig = Join-Path $DistRoot "sfx_config.txt"
+    $SfxConfigText = ";!@Install@!UTF-8!`r`nTitle=`"Korg Set Builder`"`r`nRunProgram=`"python\\pythonw.exe set_builder_mvp.py`"`r`n;!@InstallEnd@!`r`n"
+    [System.IO.File]::WriteAllText($SfxConfig, $SfxConfigText, [System.Text.UTF8Encoding]::new($false))
+
+    $outStream = [System.IO.File]::Create($PortableExe)
+    try {
+        foreach ($part in @($SfxModule, $SfxConfig, $Portable7z)) {
+            $inStream = [System.IO.File]::OpenRead($part)
+            try { $inStream.CopyTo($outStream) } finally { $inStream.Dispose() }
+        }
+    } finally {
+        $outStream.Dispose()
+    }
+
+    if (Test-Path $SfxConfig) { Remove-Item -Force $SfxConfig }
+    if (-not (Test-Path $PortableExe)) {
+        throw "Failed to assemble $PortableExe"
+    }
+    Remove-Item -Force $Portable7z
 } else {
     throw "7-Zip-Zstandard not found; cannot build Portable EXE."
 }
 
 Write-Host "Packaging staging complete: $DistRoot"
+[System.IO.File]::WriteAllText($DistChannelFile, "portable", [System.Text.UTF8Encoding]::new($false))

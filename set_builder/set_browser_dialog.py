@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from PyQt6.QtCore import QDir, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QIcon
+from PyQt6.QtGui import QColor, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -23,6 +23,9 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+
+from .theme import ltr_token, rtl_text
 
 
 def _is_set_dir(path: Path) -> bool:
@@ -62,6 +65,15 @@ class SetBrowserDialog(QDialog):
         self._init_ui(default_export_name)
         self._populate_shortcuts()
         self._navigate_to(self._cur_dir)
+
+        help_topic = "projects_sets" if mode == "import" else "build_export"
+        help_sc = QShortcut(QKeySequence("F1"), self)
+        help_sc.activated.connect(lambda: self._open_context_help(help_topic))
+
+    def _open_context_help(self, topic_id: str) -> None:
+        from .help import HelpDialog
+
+        HelpDialog(self, initial_topic=topic_id).exec()
 
     def _init_ui(self, default_export_name: str) -> None:
         root = QVBoxLayout(self)
@@ -147,9 +159,12 @@ class SetBrowserDialog(QDialog):
 
         hint_row = QHBoxLayout()
         self._hint_lbl = QLabel(
-            "סמן תיקיית .SET אחת או יותר (לחיצה כפולה נכנסת לתיקייה רגילה, Ctrl/Shift לסימון מרובה):"
+            rtl_text(
+                f"סמן תיקיית {ltr_token('.SET')} אחת או יותר (לחיצה כפולה נכנסת לתיקייה רגילה, "
+                f"{ltr_token('Ctrl/Shift')} לסימון מרובה):"
+            )
             if self._mode == "import"
-            else "בחר את תיקיית היעד שבה יישמר הסט החדש (לחיצה כפולה נכנסת לתיקייה):"
+            else rtl_text("בחר את תיקיית היעד שבה יישמר הסט החדש (לחיצה כפולה נכנסת לתיקייה):")
         )
         self._hint_lbl.setStyleSheet("color: #9CA3AF; font-size: 12px; border: none;")
         self._hint_lbl.setWordWrap(True)
@@ -212,7 +227,7 @@ class SetBrowserDialog(QDialog):
 
             name_row = QHBoxLayout()
             name_row.setSpacing(8)
-            lbl_name = QLabel("שם הסט לייצוא (.SET):")
+            lbl_name = QLabel(rtl_text(f"שם הסט לייצוא ({ltr_token('.SET')}):"))
             lbl_name.setStyleSheet("color: #E5E7EB; font-weight: 700; border: none;")
             self._export_name_edit = QLineEdit(default_export_name)
             self._export_name_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
@@ -382,7 +397,7 @@ class SetBrowserDialog(QDialog):
         out: List[Path] = []
         for it in self._dir_list.selectedItems():
             p = Path(str(it.data(Qt.ItemDataRole.UserRole) or ""))
-            if p.is_dir():
+            if _is_set_dir(p):
                 out.append(p)
         if not out and _is_set_dir(self._cur_dir):
             out.append(self._cur_dir)
@@ -432,15 +447,15 @@ class SetBrowserDialog(QDialog):
         self._dir_list.setEnabled(False)
         self._export_name_edit.setEnabled(False)
         self._btn_primary.setEnabled(False)
-        self._btn_primary.setText("בונה ומאמת...")
+        self._btn_primary.setText(rtl_text("בונה ומאמת..."))
         self._btn_cancel.setEnabled(False)
 
         self._progress_lbl.setVisible(True)
-        self._progress_lbl.setText("מתחיל בנייה...")
+        self._progress_lbl.setText(rtl_text("מתחיל בנייה..."))
         self._progress_bar.setVisible(True)
         self._progress_bar.setRange(0, 100)
         self._progress_bar.setValue(0)
-        self._progress_bar.setFormat("מתחיל בנייה...")
+        self._progress_bar.setFormat(rtl_text("מתחיל בנייה..."))
 
         self.export_requested.emit(out_dir)
 

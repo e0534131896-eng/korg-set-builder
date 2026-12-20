@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
-from PyQt6.QtCore import QMimeData, QPoint, Qt, pyqtSignal
+from PyQt6.QtCore import QMimeData, QPoint, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QDrag
 from PyQt6.QtWidgets import (
     QApplication,
@@ -23,66 +24,7 @@ from .properties_panel import KindSlotsMap, PreviewSlotInfo, PropertiesPanel
 __all__ = ["KindSlotsMap", "OrganPreviewWidget", "PreviewSlotInfo"]
 
 
-class _SlotFrame(QFrame):
-    """Clickable LCD slot cell supporting target drag-and-drop reordering."""
-
-    def __init__(self, slot_offset: int, owner: "OrganPreviewWidget") -> None:
-        super().__init__()
-        self._slot_offset = slot_offset
-        self._owner = owner
-        self._drag_start_pos: Optional[QPoint] = None
-        self.setAcceptDrops(owner._mode == "target")
-
-    def mousePressEvent(self, ev) -> None:  # type: ignore[override]
-        if ev.button() == Qt.MouseButton.LeftButton:
-            self._drag_start_pos = ev.position().toPoint()
-            self._owner._on_slot_clicked(self._slot_offset, ev.modifiers())
-            ev.accept()
-            return
-        super().mousePressEvent(ev)
-
-    def mouseMoveEvent(self, ev) -> None:  # type: ignore[override]
-        if self._owner._mode != "target":
-            super().mouseMoveEvent(ev)
-            return
-        if not (ev.buttons() & Qt.MouseButton.LeftButton) or self._drag_start_pos is None:
-            return
-        if (ev.position().toPoint() - self._drag_start_pos).manhattanLength() < QApplication.startDragDistance():
-            return
-        if not self._owner._is_slot_occupied(self._slot_offset):
-            return
-        self._drag_start_pos = None
-        abs_slot = self._owner._abs_slot(self._slot_offset)
-        drag = QDrag(self)
-        mime = QMimeData()
-        mime.setData("application/x-korg-slot", str(abs_slot).encode("utf-8"))
-        drag.setMimeData(mime)
-        drag.exec(Qt.DropAction.MoveAction)
-
-    def dragEnterEvent(self, ev) -> None:  # type: ignore[override]
-        if self._owner._mode == "target" and ev.mimeData().hasFormat("application/x-korg-slot"):
-            ev.acceptProposedAction()
-            return
-        super().dragEnterEvent(ev)
-
-    def dropEvent(self, ev) -> None:  # type: ignore[override]
-        if self._owner._mode == "target" and ev.mimeData().hasFormat("application/x-korg-slot"):
-            try:
-                src_slot = int(bytes(ev.mimeData().data("application/x-korg-slot")).decode("utf-8"))
-            except ValueError:
-                return
-            dst_slot = self._owner._abs_slot(self._slot_offset)
-            if src_slot != dst_slot:
-                self._owner.target_slots_swapped.emit(
-                    self._owner._current_kind,
-                    self._owner._current_bank[self._owner._current_kind],
-                    src_slot,
-                    dst_slot,
-                )
-            ev.acceptProposedAction()
-            return
-        super().dropEvent(ev)
-
+from .organ_slot_widgets import _DRAG_MIME, _HOVER_SWITCH_MS, _DragDropButton, _SlotFrame
 
 class OrganPreviewWidget(QWidget):
     """Retro Pa600 LCD screen preview with a side Properties/Copy Panel (target or source mode)."""
@@ -95,16 +37,16 @@ class OrganPreviewWidget(QWidget):
     target_item_sts_changed = pyqtSignal(str, int, tuple)
     target_item_sts_override_changed = pyqtSignal(str, int, str, object)
     target_slots_swapped = pyqtSignal(str, str, int, int)
+    target_drag_dropped = pyqtSignal(str, str, int, int)
     target_page_removed = pyqtSignal(str, str, int)
     target_item_moved = pyqtSignal(str, int, str, int)
     target_pad_volume_changed = pyqtSignal(int, int)
     target_tempo_changed = pyqtSignal(int, int)
     target_tempo_reset = pyqtSignal(int)
     target_batch_tempo_applied = pyqtSignal(list, object)
-    sts_bar_toggled = pyqtSignal(str, int, tuple)
+    target_batch_sts_mask_applied = pyqtSignal(list, tuple)
+    target_batch_sts_override_applied = pyqtSignal(list, str, object)
 
-    source_bank_action = pyqtSignal(str, str, str, bool)
-    source_page_action = pyqtSignal(str, str, int, str, int, bool)
     source_bank_sts_action = pyqtSignal(str, str, str, tuple, bool)
     source_page_sts_action = pyqtSignal(str, str, int, str, int, tuple, bool)
     source_item_action = pyqtSignal(str, int, str, int, tuple, bool)
@@ -142,6 +84,7 @@ class OrganPreviewWidget(QWidget):
         self._bank_names: Dict[str, str] = {}
         self._target_pcm_ref_count: Dict[bytes, int] = {}
         self._occupied_target_slots: Dict[str, Set[Tuple[str, int]]] = {}
+        self._target_bank_names: Dict[str, str] = {}
 
         self._kind_btns: Dict[str, QPushButton] = {}
         self._bank_btns: List[Tuple[str, str, QPushButton]] = []
@@ -166,8 +109,6 @@ class OrganPreviewWidget(QWidget):
         self._props_panel.bank_removed.connect(self.bank_removed)
         self._props_panel.bank_name_changed.connect(self.bank_name_changed)
         self._props_panel.set_base_requested.connect(self.set_base_requested)
-        self._props_panel.source_bank_action.connect(self.source_bank_action)
-        self._props_panel.source_page_action.connect(self.source_page_action)
         self._props_panel.source_bank_sts_action.connect(self.source_bank_sts_action)
         self._props_panel.source_page_sts_action.connect(self.source_page_sts_action)
         self._props_panel.source_item_action.connect(self.source_item_action)
@@ -185,6 +126,8 @@ class OrganPreviewWidget(QWidget):
             self._props_panel.target_tempo_changed.connect(self.target_tempo_changed)
             self._props_panel.target_tempo_reset.connect(self.target_tempo_reset)
             self._props_panel.target_batch_tempo_requested.connect(self._on_props_batch_tempo_requested)
+            self._props_panel.target_batch_sts_mask_requested.connect(self._on_props_batch_sts_mask_requested)
+            self._props_panel.target_batch_sts_override_requested.connect(self._on_props_batch_sts_override_requested)
         outer.addWidget(self._props_panel)
 
         lcd_wrap = QWidget()
@@ -425,9 +368,9 @@ class OrganPreviewWidget(QWidget):
         if indices:
             self.source_multi_action.emit(self._current_kind, indices, dst_bank, dst_page, placement_mode)
 
-    def _on_props_batch_tempo_requested(self, bpm: object) -> None:
+    def _current_target_batch_style_indices(self) -> List[int]:
         if self._mode != "target" or self._current_kind != "style":
-            return
+            return []
         slots_map = self._slots_by_kind.get("style", {})
         cur_bank = self._current_bank["style"]
         indices: List[int] = []
@@ -443,8 +386,22 @@ class OrganPreviewWidget(QWidget):
                 if bf == cur_bank:
                     for info in lst:
                         indices.append(info.item_index)
+        return indices
+
+    def _on_props_batch_tempo_requested(self, bpm: object) -> None:
+        indices = self._current_target_batch_style_indices()
         if indices:
             self.target_batch_tempo_applied.emit(indices, bpm)
+
+    def _on_props_batch_sts_mask_requested(self, sts_mask: Tuple[str, ...]) -> None:
+        indices = self._current_target_batch_style_indices()
+        if indices:
+            self.target_batch_sts_mask_applied.emit(indices, sts_mask)
+
+    def _on_props_batch_sts_override_requested(self, sts_sec: str, perf_ref: object) -> None:
+        indices = self._current_target_batch_style_indices()
+        if indices:
+            self.target_batch_sts_override_applied.emit(indices, sts_sec, perf_ref)
 
     def _on_slot_clicked(
         self,
@@ -494,7 +451,6 @@ class OrganPreviewWidget(QWidget):
         new_mask = tuple(s for s in STS_SECTIONS if s in cur_set)
         info.sts_mask = new_mask
         self._refresh_view()
-        self.sts_bar_toggled.emit("style", info.item_index, new_mask)
         if self._mode == "source":
             self.source_item_sts_changed.emit("style", info.item_index, new_mask)
         else:
@@ -512,17 +468,30 @@ class OrganPreviewWidget(QWidget):
         self._rebuild_bank_and_page_bars()
         self._refresh_view()
 
-    def select_bank(self, bank_file: str) -> None:
+    def _bank_has_items(self, kind: str, bank_file: str) -> bool:
+        bf = bank_file.upper()
+        slots_map = self._slots_by_kind.get(kind, {})
+        return any(b == bf and lst for (b, _sl), lst in slots_map.items())
+
+    def _page_has_items(self, kind: str, bank_file: str, page_idx: int) -> bool:
+        bf = bank_file.upper()
+        lo, hi = page_idx * 8, page_idx * 8 + 8
+        slots_map = self._slots_by_kind.get(kind, {})
+        return any(b == bf and lo <= sl < hi and lst for (b, sl), lst in slots_map.items())
+
+    def select_bank(self, bank_file: str, keep_drag_state: bool = False) -> None:
         self._current_bank[self._current_kind] = bank_file.upper()
         self._selected_slot = 0
-        self._multi_selected_slots.clear()
+        if not keep_drag_state:
+            self._multi_selected_slots.clear()
         self._active_focus = "bank"
         self._refresh_view()
 
-    def select_page(self, page_idx: int) -> None:
+    def select_page(self, page_idx: int, keep_drag_state: bool = False) -> None:
         self._current_page[self._current_kind] = page_idx
         self._selected_slot = 0
-        self._multi_selected_slots.clear()
+        if not keep_drag_state:
+            self._multi_selected_slots.clear()
         self._active_focus = "page"
         self._refresh_view()
 
@@ -532,11 +501,27 @@ class OrganPreviewWidget(QWidget):
             self._active_focus = "item"
             self._refresh_view()
 
-    def set_occupied_target_slots(self, occupied_by_kind: Dict[str, Set[Tuple[str, int]]]) -> None:
+    def _target_bank_choices(self, kind: str) -> List[Tuple[str, str]]:
+        _, _, banks, _ = self._KIND_CONFIG[kind]
+        if kind != "style":
+            return list(banks)
+        result: List[Tuple[str, str]] = []
+        for bf, lbl in banks:
+            custom = self._target_bank_names.get(bf.upper(), "").strip()
+            result.append((bf, f"{custom} ({lbl})" if custom else lbl))
+        return result
+
+    def set_occupied_target_slots(
+        self,
+        occupied_by_kind: Dict[str, Set[Tuple[str, int]]],
+        target_bank_names: Optional[Dict[str, str]] = None,
+    ) -> None:
         self._occupied_target_slots = {k: set(v) for k, v in occupied_by_kind.items()}
-        _, _, banks, n_pages = self._KIND_CONFIG[self._current_kind]
+        if target_bank_names is not None:
+            self._target_bank_names = {k.upper(): v for k, v in target_bank_names.items() if v}
+        _, _, _, n_pages = self._KIND_CONFIG[self._current_kind]
         self._props_panel.set_target_choices(
-            banks,
+            self._target_bank_choices(self._current_kind),
             n_pages,
             occupied_slots=self._occupied_target_slots.get(self._current_kind),
         )
@@ -574,7 +559,7 @@ class OrganPreviewWidget(QWidget):
         left_count = 8 if len(banks) >= 12 else (len(banks) + 1) // 2
 
         for idx, (bf, lbl) in enumerate(banks):
-            btn = QPushButton(lbl)
+            btn = _DragDropButton(lbl, self, scope="bank", bank_file=bf)
             btn.setCheckable(True)
             btn.setMinimumHeight(46)
             btn.clicked.connect(lambda _c, b=bf.upper(): self.select_bank(b))
@@ -588,7 +573,7 @@ class OrganPreviewWidget(QWidget):
             self._right_bank_col.addStretch()
 
         for p_idx in range(n_pages):
-            btn = QPushButton(f"P{p_idx + 1}")
+            btn = _DragDropButton(f"P{p_idx + 1}", self, scope="page", page_index=p_idx)
             btn.setCheckable(True)
             btn.setFixedHeight(38)
             btn.clicked.connect(lambda _c, pi=p_idx: self.select_page(pi))
@@ -596,7 +581,7 @@ class OrganPreviewWidget(QWidget):
             self._page_btns.append(btn)
 
         self._props_panel.set_target_choices(
-            banks,
+            self._target_bank_choices(self._current_kind),
             n_pages,
             occupied_slots=self._occupied_target_slots.get(self._current_kind),
         )
@@ -604,22 +589,24 @@ class OrganPreviewWidget(QWidget):
     def _state_button_qss(self, total_cnt: int, sel_cnt: int, font_px: int = 12) -> str:
         if self._mode == "source":
             if total_cnt > 0 and sel_cnt == total_cnt:
-                bg, fg, chk_border = "#BBF7D0", "#065F46", "#10B981"
+                bg, fg, chk_border = "#CCE8E3", "#0F4C46", "#14B8A6"
             elif sel_cnt > 0:
-                bg, fg, chk_border = "#FDE68A", "#92400E", "#F59E0B"
+                bg, fg, chk_border = "#F3E5C3", "#78350F", "#F59E0B"
             else:
-                bg, fg, chk_border = "#CDCDCF", "#1E1E20", "#0580AA"
+                bg, fg, chk_border = "#D2D4D8", "#1F2937", "#38BDF8"
         else:
-            bg, fg, chk_border = ("#D1FAE5", "#065F46", "#10B981") if total_cnt > 0 else ("#CDCDCF", "#1E1E20", "#0580AA")
+            bg, fg, chk_border = (
+                ("#DCEAF0", "#0C4A6E", "#0EA5E9") if total_cnt > 0 else ("#D2D4D8", "#1F2937", "#38BDF8")
+            )
 
         return (
             f"QPushButton {{ padding: 2px 4px; font-family: Tahoma, 'Segoe UI'; font-size: {font_px}px; font-weight: bold; "
             f"background: {bg}; color: {fg}; border-radius: 3px; "
-            "border-top: 2px solid #EAEAEA; border-left: 2px solid #EAEAEA; "
-            "border-right: 2px solid #78787B; border-bottom: 2px solid #78787B; }"
-            f"QPushButton:checked {{ background: #006E96; color: #FFFFFF; "
-            f"border-top: 2px solid {chk_border}; border-left: 2px solid {chk_border}; "
-            f"border-right: 2px solid {chk_border}; border-bottom: 2px solid {chk_border}; }}"
+            "border-top: 1px solid #F3F4F6; border-left: 1px solid #E5E7EB; "
+            "border-right: 1px solid #6B7280; border-bottom: 1px solid #6B7280; }"
+            f"QPushButton:hover {{ border-color: #0284C7; }}"
+            f"QPushButton:checked {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0480AE, stop:1 #006187); "
+            f"color: #FFFFFF; border: 1px solid {chk_border}; }}"
         )
 
     def _refresh_view(self) -> None:
@@ -660,7 +647,7 @@ class OrganPreviewWidget(QWidget):
         for i, (frame, lbl_name) in enumerate(self._slot_frames):
             lbl_num, sts_dots, custom_sts_dot = self._slot_extras[i]
             abs_slot = base_slot + i
-            is_multi = self._mode == "source" and abs_slot in self._multi_selected_slots
+            is_multi = abs_slot in self._multi_selected_slots
             lbl_num.setText(f"✓ {abs_slot + 1:02d}" if is_multi else f"{abs_slot + 1:02d}")
             entries = slots_map.get((cur_bank, abs_slot), [])
             is_sel = self._selected_slot == i
@@ -671,14 +658,15 @@ class OrganPreviewWidget(QWidget):
                     dot.setVisible(False)
                 custom_sts_dot.setVisible(False)
                 lbl_num.setStyleSheet(
-                    f"color: {'#BAE6FD' if is_sel else '#9CA3AF'}; font-family: Tahoma, 'Segoe UI'; "
+                    f"color: {'#E0F2FE' if is_sel else '#64748B'}; font-family: Tahoma, 'Segoe UI'; "
                     "font-size: 9px; font-weight: bold; border: none; background: transparent;"
                 )
                 frame.setToolTip("")
                 frame.setStyleSheet(
-                    "QFrame { background: #006E96; border: 2px solid #0580AA; }"
+                    "QFrame { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0480AE, stop:1 #006187); "
+                    "border: 2px solid #38BDF8; }"
                     if is_sel
-                    else "QFrame { background: #E6E7EA; border: none; }"
+                    else "QFrame { background: #E9EAED; border: 1px solid #CFD2D8; }"
                 )
             elif len(entries) == 1:
                 info = entries[0]
@@ -717,7 +705,7 @@ class OrganPreviewWidget(QWidget):
                 if is_sel:
                     selected_title = info.name
                     lbl_num.setStyleSheet(
-                        f"color: {'#DDD6FE' if is_multi else '#BAE6FD'}; font-family: Tahoma, 'Segoe UI'; font-size: 9px; font-weight: bold; "
+                        f"color: {'#DDD6FE' if is_multi else '#E0F2FE'}; font-family: Tahoma, 'Segoe UI'; font-size: 9px; font-weight: bold; "
                         "border: none; background: transparent;"
                     )
                     lbl_name.setStyleSheet(
@@ -727,10 +715,13 @@ class OrganPreviewWidget(QWidget):
                     if is_multi:
                         border_col = "#8B5CF6"
                     elif self._mode == "source" and info.is_selected:
-                        border_col = "#10B981"
+                        border_col = "#14B8A6"
                     else:
-                        border_col = "#0580AA"
-                    frame.setStyleSheet(f"QFrame {{ background: #006E96; border: 2px solid {border_col}; }}")
+                        border_col = "#38BDF8"
+                    frame.setStyleSheet(
+                        "QFrame { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0480AE, stop:1 #006187); "
+                        f"border: 2px solid {border_col}; }}"
+                    )
                 elif is_multi:
                     lbl_num.setStyleSheet(
                         "color: #6D28D9; font-family: Tahoma, 'Segoe UI'; font-size: 9px; font-weight: bold; "
@@ -754,14 +745,14 @@ class OrganPreviewWidget(QWidget):
                     frame.setStyleSheet("QFrame { background: #D1FAE5; border: 1px solid #10B981; }")
                 else:
                     lbl_num.setStyleSheet(
-                        "color: #6B7280; font-family: Tahoma, 'Segoe UI'; font-size: 9px; font-weight: bold; "
+                        "color: #64748B; font-family: Tahoma, 'Segoe UI'; font-size: 9px; font-weight: bold; "
                         "border: none; background: transparent;"
                     )
                     lbl_name.setStyleSheet(
-                        "color: #111111; font-family: Tahoma, 'Segoe UI'; font-size: 15px; font-weight: bold; "
+                        "color: #111827; font-family: Tahoma, 'Segoe UI'; font-size: 15px; font-weight: bold; "
                         "border: none; background: transparent;"
                     )
-                    frame.setStyleSheet("QFrame { background: #E6E7EA; border: none; }")
+                    frame.setStyleSheet("QFrame { background: #E9EAED; border: 1px solid #CFD2D8; }")
             else:
                 for dot in sts_dots:
                     dot.setVisible(False)
@@ -785,7 +776,23 @@ class OrganPreviewWidget(QWidget):
             self._props_panel.set_multi_selected_count(len(self._multi_selected_slots))
 
         prefix = f"{self._set_name} • {header_prefix}" if self._mode == "source" else header_prefix
-        self._header_lbl.setText(f"{prefix}: {selected_title}")
+        if selected_title == "---":
+            cur_bank_lbl = next((lbl for bf, lbl, _b in self._bank_btns if bf == cur_bank), cur_bank)
+            custom_bn = self._bank_names.get(cur_bank, "") if kind == "style" else ""
+            shown_bank = custom_bn or cur_bank_lbl
+            self._header_lbl.setText(f"{prefix}: {shown_bank} • P{cur_page + 1}")
+        else:
+            self._header_lbl.setText(f"{prefix}: {selected_title}")
+        multi_entries = (
+            [
+                ents[0]
+                for sl in sorted(self._multi_selected_slots)
+                for ents in [slots_map.get((cur_bank, sl), [])]
+                if len(ents) == 1
+            ]
+            if len(self._multi_selected_slots) > 1
+            else []
+        )
         self._props_panel.update_state(
             kind=kind,
             kind_title=kind_title,
@@ -798,6 +805,7 @@ class OrganPreviewWidget(QWidget):
             slots_map=slots_map,
             bank_names=self._bank_names,
             target_pcm_ref_count=self._target_pcm_ref_count,
+            multi_entries=multi_entries,
         )
 
     def _refresh_sts_bar(self) -> None:
@@ -842,11 +850,13 @@ class OrganPreviewWidget(QWidget):
             btn.setText(f"{title}\n{short_name}")
             btn.setToolTip(tip)
 
-            border_col = "#F59E0B" if overridden else ("#38BDF8" if active else "#4B5563")
-            bg_col = "#006E96" if active else "#2D323B"
+            border_col = "#F59E0B" if overridden else ("#38BDF8" if active else "#3F4550")
+            top_led = "#FBBF24" if overridden else ("#38BDF8" if active else "#30353E")
+            bg_col = "#00678D" if active else "#262A31"
             fg_col = "#FFFFFF" if active else "#9CA3AF"
             btn.setStyleSheet(
-                f"QPushButton {{ background: {bg_col}; color: {fg_col}; border: 2px solid {border_col}; "
+                f"QPushButton {{ background: {bg_col}; color: {fg_col}; "
+                f"border: 1px solid {border_col}; border-top: 3px solid {top_led}; "
                 "border-radius: 4px; font-family: Tahoma, 'Segoe UI'; font-size: 11px; font-weight: bold; padding: 2px 6px; }"
                 "QPushButton:hover { border-color: #BAE6FD; }"
             )

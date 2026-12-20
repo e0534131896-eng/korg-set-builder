@@ -2,25 +2,11 @@
 
 from __future__ import annotations
 
-PALETTE = {
-    "bg_base": "#23262B",
-    "bg_panel": "#2B2F36",
-    "bg_recessed": "#1E2126",
-    "bg_hover": "#343942",
-    "border": "#3A3F47",
-    "border_subtle": "#2F343C",
-    "text_primary": "#E5E7EB",
-    "text_secondary": "#9CA3AF",
-    "text_muted": "#6B7280",
-    "accent_teal": "#0F766E",
-    "accent_teal_hover": "#0D9488",
-    "accent_korg": "#006E96",
-    "accent_korg_hover": "#0284C7",
-    "status_ok": "#10B981",
-    "status_warn": "#F59E0B",
-    "status_err": "#DC2626",
-    "status_err_hover": "#B91C1C",
-}
+from pathlib import Path
+
+_ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+_ARROW_UP_URL = (_ASSETS_DIR / "arrow_up.svg").as_posix()
+_ARROW_DOWN_URL = (_ASSETS_DIR / "arrow_down.svg").as_posix()
 
 
 STUDIO_QSS = """
@@ -163,6 +149,31 @@ QTabBar::tab:selected {
     border-top: 2px solid #006E96;
 }
 
+QToolButton#tabCloseBtn {
+    background-color: transparent;
+    border: none;
+    border-radius: 3px;
+    color: #6B7280;
+    font-size: 14px;
+    font-weight: 700;
+    padding: 0px;
+    margin: 0px 2px 0px 4px;
+    min-width: 18px;
+    max-width: 18px;
+    min-height: 18px;
+    max-height: 18px;
+}
+
+QToolButton#tabCloseBtn:hover {
+    background-color: #3A3F47;
+    color: #F3F4F6;
+}
+
+QToolButton#tabCloseBtn:pressed {
+    background-color: #4B5563;
+    color: #FFFFFF;
+}
+
 QLineEdit, QComboBox, QSpinBox {
     background-color: #1E2126;
     color: #E5E7EB;
@@ -176,13 +187,37 @@ QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
 }
 
 QSpinBox::up-button, QSpinBox::down-button {
+    subcontrol-origin: border;
     background-color: #2B2F36;
     border-left: 1px solid #3A3F47;
     width: 18px;
 }
 
+QSpinBox::up-button {
+    subcontrol-position: top right;
+    border-bottom: 1px solid #3A3F47;
+    border-top-right-radius: 3px;
+}
+
+QSpinBox::down-button {
+    subcontrol-position: bottom right;
+    border-bottom-right-radius: 3px;
+}
+
 QSpinBox::up-button:hover, QSpinBox::down-button:hover {
     background-color: #383E48;
+}
+
+QSpinBox::up-arrow {
+    image: url("__ARROW_UP__");
+    width: 9px;
+    height: 9px;
+}
+
+QSpinBox::down-arrow {
+    image: url("__ARROW_DOWN__");
+    width: 9px;
+    height: 9px;
 }
 
 QComboBox::drop-down {
@@ -241,7 +276,7 @@ QToolTip {
     border: 1px solid #454B57;
     padding: 4px 8px;
 }
-"""
+""".replace("__ARROW_UP__", _ARROW_UP_URL).replace("__ARROW_DOWN__", _ARROW_DOWN_URL)
 
 
 def ram_bar_qss(chunk_color: str) -> str:
@@ -254,6 +289,16 @@ def ram_bar_qss(chunk_color: str) -> str:
         "}"
         f"QProgressBar::chunk {{ background-color: {chunk_color}; border-radius: 4px; }}"
     )
+
+
+def rtl_text(text: str) -> str:
+    """Wrap text in a Unicode Right-to-Left Isolate so Qt renders Hebrew/mixed strings in RTL order."""
+    return f"\u2067{text}\u2069"
+
+
+def ltr_token(text: str) -> str:
+    """Wrap an LTR token (e.g. '.SET', '128 BPM') in a Unicode Left-to-Right Isolate."""
+    return f"\u2066{text}\u2069"
 
 
 def loading_bar_qss() -> str:

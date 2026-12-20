@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 import struct
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from .korf import KorfFile, parse_korf_file
 from .oc31 import decompress_oc3x
@@ -393,12 +393,15 @@ def remap_performance_chunk(
         main_cid = 0
         while pos + 8 <= len(buf):
             cid, clen = struct.unpack_from(">II", buf, pos)
+            cend = pos + 8 + clen
+            if cend > len(buf):
+                break
             if cid in (0x00000008, 0x00010008):
                 main_start = pos + 8
-                main_end = main_start + clen
+                main_end = cend
                 main_cid = cid
                 break
-            pos += 8 + clen
+            pos = cend
         if main_start is None or main_end is None:
             raise PerformanceParseError("Missing V0 main chunk during remap")
         fx_group_size = 138 if (is_v03 or main_cid == 0x00010008) else 42
@@ -429,6 +432,8 @@ def remap_performance_chunk(
                 cid, clen = struct.unpack_from(">II", buf, pos)
                 cstart = pos + 8
                 cend = cstart + clen
+                if cend > end:
+                    break
                 if not (cid & 0x08):
                     next_sec = cur_sec
                     if cid == 0x02000000:
@@ -462,6 +467,8 @@ def _patch_v1_kbd_index(kbd_tlv: bytes, k_idx: int) -> bytes:
             cid, clen = struct.unpack_from(">II", buf, pos)
             cstart = pos + 8
             cend = cstart + clen
+            if cend > end:
+                break
             if not (cid & 0x08):
                 _walk(cstart, cend)
             elif cid == 0x0F000008 and clen >= 4:
@@ -483,6 +490,8 @@ def extract_v1_keyboard_block(perf_raw: bytes, perf_tag: bytes) -> bytes:
             cid, clen = struct.unpack_from(">II", perf_raw, pos)
             cstart = pos + 8
             cend = cstart + clen
+            if cend > end:
+                break
             if cid == 0x03000000:
                 return perf_raw[pos:cend]
             if not (cid & 0x08):
@@ -518,6 +527,8 @@ def splice_v1_sts_blocks(
             cid, clen = struct.unpack_from(">II", style_raw, pos)
             cstart = pos + 8
             cend = cstart + clen
+            if cend > end:
+                break
             if cid == 0x03000000:
                 k_idx = k_counter[0]
                 k_counter[0] += 1

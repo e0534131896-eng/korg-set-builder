@@ -31,3 +31,12 @@ Name: "{autodesktop}\Korg Pa600 Set Builder"; Filename: "{app}\python\pythonw.ex
 
 [Run]
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\set_builder_mvp.py"""; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Korg Pa600 Set Builder}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    SaveStringToFile(ExpandConstant('{app}\set_builder\DIST_CHANNEL'), 'installed', False);
+  end;
+end;

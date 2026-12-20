@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 from pathlib import Path
-from typing import Dict, List, Literal, Optional, Sequence, Tuple
+from typing import Dict, List, Literal, Optional, Sequence, Set, Tuple
 import zipfile
 
 from .dependency_graph import SetDependencyGraph
@@ -217,6 +217,9 @@ def verify_built_set(
     pad_ops: Dict[str, Tuple[List[Tuple[str, int]], List[Tuple[str, int]], List[Optional[int]]]],
     style_sts_masks: Optional[Dict[str, List[Optional[Tuple[str, ...]]]]] = None,
     perf_ops: Optional[Dict[str, Tuple[List[Tuple[str, int]], List[Tuple[str, int]]]]] = None,
+    expected_style_names: Optional[Dict[Tuple[str, int], str]] = None,
+    expected_perf_names: Optional[Dict[Tuple[str, int], str]] = None,
+    sts_override_sections: Optional[Dict[Tuple[str, int], Set[str]]] = None,
 ) -> bool:
     """Verify actual built SET size, bank limits, slot placement, STS exclusions, Pad volumes, and audio parity."""
     print("Running post-build verification...")
@@ -266,9 +269,15 @@ def verify_built_set(
         src_styles = {(st.source_file.upper(), st.slot_index): st for st in dg_src.styles}
         masks_for_sn = style_sts_masks.get(sn) if style_sts_masks else None
         for idx_s, ((s_bf, s_sl), (d_bf, d_sl)) in enumerate(zip(src_refs, dst_refs)):
-            st_src = src_styles[(s_bf, s_sl)]
-            st_dst = dst_styles.get((d_bf, d_sl))
-            if st_dst is None or st_dst.name != st_src.name:
+            d_key = (d_bf.upper(), d_sl)
+            st_src = src_styles[(s_bf.upper(), s_sl)]
+            st_dst = dst_styles.get(d_key)
+            exp_name = (
+                expected_style_names.get(d_key, st_src.name)
+                if expected_style_names
+                else st_src.name
+            )
+            if st_dst is None or st_dst.name != exp_name:
                 slot_mismatches += 1
                 continue
             mask = masks_for_sn[idx_s] if (masks_for_sn and idx_s < len(masks_for_sn)) else None
@@ -284,7 +293,12 @@ def verify_built_set(
             if h_src - h_dst:
                 missing_style_audio += 1
             if inc_secs is not None:
-                excl = {f"STS{i}" for i in range(1, 5)} - inc_secs
+                ov_secs = (
+                    sts_override_sections.get(d_key, set())
+                    if sts_override_sections
+                    else set()
+                )
+                excl = {f"STS{i}" for i in range(1, 5)} - inc_secs - ov_secs
                 for trk in st_dst.user_sound_refs():
                     if trk.section in excl:
                         sts_leak_refs += 1
@@ -297,9 +311,15 @@ def verify_built_set(
             dg_src = SetDependencyGraph(_resolve_src(sn))
             src_perfs = {(pf.source_file.upper(), pf.slot_index): pf for pf in dg_src.performances}
             for (s_bf, s_sl), (d_bf, d_sl) in zip(src_refs, dst_refs):
-                pf_src = src_perfs[(s_bf, s_sl)]
-                pf_dst = dst_perfs.get((d_bf, d_sl))
-                if pf_dst is None or pf_dst.name != pf_src.name:
+                d_key = (d_bf.upper(), d_sl)
+                pf_src = src_perfs[(s_bf.upper(), s_sl)]
+                pf_dst = dst_perfs.get(d_key)
+                exp_name = (
+                    expected_perf_names.get(d_key, pf_src.name)
+                    if expected_perf_names
+                    else pf_src.name
+                )
+                if pf_dst is None or pf_dst.name != exp_name:
                     perf_mismatches += 1
                     continue
                 h_src = {
@@ -328,7 +348,7 @@ def verify_built_set(
 
     for sn, (src_refs, dst_refs, vols) in pad_ops.items():
         for (_, _), (d_bf, d_sl), exp_vol in zip(src_refs, dst_refs, vols):
-            item = out_pads.get((d_bf, d_sl))
+            item = out_pads.get((d_bf.upper(), d_sl))
             if item is None:
                 pad_mismatches += 1
                 continue

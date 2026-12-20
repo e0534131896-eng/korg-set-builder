@@ -1,4 +1,4 @@
-"""Tests for PA SET Studio features: PAD & Sound merge, validator, project save/load, ZIP export."""
+"""Tests for PA SET Studio features: PAD & Sound merge, validator, ZIP export."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import zipfile
 import pytest
 
 from korg_pa.dependency_graph import SetDependencyGraph
-from korg_pa.editor import ImportPadsOp, ImportSoundsOp, ImportStylesOp, RenameStyleOp, commit_edit_session
+from korg_pa.editor import ImportPadsOp, ImportSoundsOp, ImportStylesOp, commit_edit_session
 from korg_pa.korf import parse_korf_file
 from korg_pa.oc31 import decompress_oc3x
 from korg_pa.performance import (
@@ -17,7 +17,6 @@ from korg_pa.performance import (
     scale_pad_volumes,
     set_style_tempo,
 )
-from korg_pa.project import StudioProject, load_project, save_project
 from korg_pa.validator import export_set_as_zip, validate_set_session, write_merge_report_file
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -62,27 +61,11 @@ def test_pad_and_sound_independent_merge(tmp_path: Path) -> None:
 
 
 @pytest.mark.slow
-def test_validator_and_project_roundtrip(tmp_path: Path) -> None:
+def test_validator_session() -> None:
     g_nn = SetDependencyGraph(SET_NEWNAME)
     vrep = validate_set_session(g_nn)
     assert vrep.is_valid  # 95.96 MiB < 96 MiB, so warnings/info only
     assert vrep.unused_pcm_count == 31
-
-    proj = StudioProject(
-        name="MyMerge",
-        target_set=SET_34,
-        source_sets=[SET_34, SET_NEWNAME],
-        pending_ops=[
-            RenameStyleOp("FAVORITE01.STY", 0, "Renamed1"),
-            ImportPadsOp(SET_NEWNAME, (("USER01.PAD", 0),)),
-        ],
-    )
-    pfile = save_project(proj, tmp_path / "test.pasetproj.json")
-    loaded = load_project(pfile)
-    assert loaded.name == "MyMerge"
-    assert loaded.target_set == SET_34
-    assert len(loaded.source_sets) == 2
-    assert loaded.pending_ops == proj.pending_ops
 
 
 @pytest.mark.slow

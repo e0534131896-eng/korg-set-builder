@@ -101,6 +101,8 @@ def decompress_oc3x(data: bytes, verify_checksum: bool = True) -> bytes:
                 for _ in range(mlen):
                     out.append(out[-dist])
                 if tlit:
+                    if i + tlit > limit:
+                        raise Oc31Error(f"Trailing literals ({tlit}) exceed input bounds at {i}")
                     out.extend(data[i : i + tlit])
                     i += tlit
             elif b < 0x40:
@@ -123,6 +125,8 @@ def decompress_oc3x(data: bytes, verify_checksum: bool = True) -> bytes:
                 for _ in range(mlen):
                     out.append(out[-dist])
                 if tlit:
+                    if i + tlit > limit:
+                        raise Oc31Error(f"Trailing literals ({tlit}) exceed input bounds at {i}")
                     out.extend(data[i : i + tlit])
                     i += tlit
             else:
@@ -136,6 +140,8 @@ def decompress_oc3x(data: bytes, verify_checksum: bool = True) -> bytes:
                 for _ in range(mlen):
                     out.append(out[-dist])
                 if tlit:
+                    if i + tlit > limit:
+                        raise Oc31Error(f"Trailing literals ({tlit}) exceed input bounds at {i}")
                     out.extend(data[i : i + tlit])
                     i += tlit
     except IndexError as exc:

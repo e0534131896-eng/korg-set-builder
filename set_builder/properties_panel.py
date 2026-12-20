@@ -2,16 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QStandardItemModel
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
-    QCheckBox,
     QComboBox,
-    QDialog,
-    QDialogButtonBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -26,169 +21,30 @@ from PyQt6.QtWidgets import (
 )
 
 from .models import STS_SECTIONS, slot_to_page_pos
-from .perf_picker_dialog import PerfChoice, PerfPickerDialog
+from .perf_picker_dialog import PerfChoice
+from .properties_render import (
+    compute_group_ram_stats,
+    kv_rows,
+    ltr,
+    rtl_doc,
+    slot_list_table,
+)
+from .properties_sts import StsEditCard
+from .properties_widgets import (
+    KindSlotsMap,
+    PreviewSlotInfo,
+    _MoveTargetDialog,
+    _populate_target_combos,
+    PropertiesTargetMixin,
+    _refresh_target_page_and_pos_combos,
+    _set_combo_item_state,
+)
+from .theme import ltr_token, rtl_text
+
+__all__ = ["KindSlotsMap", "PreviewSlotInfo", "PropertiesPanel"]
 
 
-@dataclass
-class PreviewSlotInfo:
-    item_index: int
-    name: str
-    orig_name: str
-    source_set: str
-    source_loc: str
-    pcm_hashes: Dict[bytes, int] = field(default_factory=dict)
-    raw_mb: float = 0.0
-    net_mb: float = 0.0
-    sounds_summary: str = ""
-    is_selected: bool = False
-    dst_bank: Optional[str] = None
-    dst_slot: Optional[int] = None
-    sts_mask: Tuple[str, ...] = STS_SECTIONS
-    format_name: str = ""
-    sts_names: Dict[str, str] = field(default_factory=dict)
-    sts_overrides: Dict[str, Tuple[str, str, int]] = field(default_factory=dict)
-    tempo: Optional[int] = None
-    default_tempo: Optional[int] = None
-    pad_volume_pct: int = 100
-    accompaniment_raw_mb: Optional[float] = None
-    sts_breakdown: Dict[str, Tuple[float, List[Tuple[str, float]]]] = field(default_factory=dict)
-
-
-KindSlotsMap = Dict[Tuple[str, int], List[PreviewSlotInfo]]
-
-
-def _set_combo_item_state(combo: QComboBox, index: int, text: str, enabled: bool) -> None:
-    """Update a QComboBox item's display text and enabled state."""
-    combo.setItemText(index, text)
-    model = combo.model()
-    if isinstance(model, QStandardItemModel):
-        item = model.item(index)
-        if item is not None:
-            flags = item.flags()
-            item.setFlags(flags | Qt.ItemFlag.ItemIsEnabled if enabled else flags & ~Qt.ItemFlag.ItemIsEnabled)
-
-
-def _populate_target_combos(
-    cb_bank: QComboBox,
-    cb_page: QComboBox,
-    cb_pos: QComboBox,
-    banks: Sequence[Tuple[str, str]],
-    n_pages: int,
-    occupied_slots: Set[Tuple[str, int]],
-    has_occupancy: bool,
-) -> None:
-    """Populate bank, page, and slot combos, disabling fully occupied banks."""
-    cb_bank.blockSignals(True)
-    cb_bank.clear()
-    for i, (bf, lbl) in enumerate(banks):
-        bf_u = bf.upper()
-        bank_full = has_occupancy and n_pages > 0 and all(
-            (bf_u, s) in occupied_slots for s in range(n_pages * 8)
-        )
-        cb_bank.addItem(f"{lbl} (מלא)" if bank_full else lbl, bf_u)
-        _set_combo_item_state(cb_bank, i, f"{lbl} (מלא)" if bank_full else lbl, not bank_full)
-    cb_bank.blockSignals(False)
-
-    cb_page.blockSignals(True)
-    cb_page.clear()
-    cb_page.addItems([f"P{i + 1}" for i in range(n_pages)])
-    cb_page.blockSignals(False)
-
-    if cb_pos.count() != 8:
-        cb_pos.blockSignals(True)
-        cb_pos.clear()
-        cb_pos.addItems([str(i) for i in range(1, 9)])
-        cb_pos.blockSignals(False)
-
-
-def _refresh_target_page_and_pos_combos(
-    cb_bank: QComboBox,
-    cb_page: QComboBox,
-    cb_pos: QComboBox,
-    n_pages: int,
-    occupied_slots: Set[Tuple[str, int]],
-    has_occupancy: bool,
-) -> None:
-    """Update page and slot enabled states for the currently selected target bank/page."""
-    bank_file = str(cb_bank.currentData() or "").upper()
-    for p_idx in range(n_pages):
-        page_full = has_occupancy and all(
-            (bank_file, p_idx * 8 + pos) in occupied_slots for pos in range(8)
-        )
-        _set_combo_item_state(cb_page, p_idx, f"P{p_idx + 1} (מלא)" if page_full else f"P{p_idx + 1}", not page_full)
-
-    p_idx = max(0, cb_page.currentIndex())
-    for pos in range(8):
-        occ = has_occupancy and (bank_file, p_idx * 8 + pos) in occupied_slots
-        _set_combo_item_state(cb_pos, pos, f"{pos + 1} (תפוס)" if occ else str(pos + 1), not occ)
-
-
-class _MoveTargetDialog(QDialog):
-    """Dialog for moving a target item to a different bank, page, and slot."""
-
-    def __init__(
-        self,
-        banks: Sequence[Tuple[str, str]],
-        n_pages: int,
-        cur_bank: str,
-        cur_slot: int,
-        occupied_slots: Set[Tuple[str, int]],
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("העבר פריט למיקום יעד")
-        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.setMinimumWidth(300)
-        self._n_pages = n_pages
-        self._occupied = occupied_slots
-
-        lay = QVBoxLayout(self)
-        lay.setSpacing(10)
-        grid = QGridLayout()
-        grid.setSpacing(8)
-        self._cb_bank = QComboBox()
-        self._cb_page = QComboBox()
-        self._cb_pos = QComboBox()
-        _populate_target_combos(self._cb_bank, self._cb_page, self._cb_pos, banks, n_pages, occupied_slots, True)
-
-        bi = self._cb_bank.findData(cur_bank.upper())
-        if bi >= 0:
-            self._cb_bank.setCurrentIndex(bi)
-        self._cb_page.setCurrentIndex(max(0, min(n_pages - 1, cur_slot // 8)))
-        self._cb_pos.setCurrentIndex(cur_slot % 8)
-        _refresh_target_page_and_pos_combos(
-            self._cb_bank, self._cb_page, self._cb_pos, n_pages, occupied_slots, True
-        )
-
-        self._cb_bank.currentIndexChanged.connect(self._on_bank_or_page_changed)
-        self._cb_page.currentIndexChanged.connect(self._on_bank_or_page_changed)
-
-        grid.addWidget(QLabel("בנק יעד:"), 0, 0)
-        grid.addWidget(self._cb_bank, 0, 1)
-        grid.addWidget(QLabel("עמוד יעד:"), 1, 0)
-        grid.addWidget(self._cb_page, 1, 1)
-        grid.addWidget(QLabel("מיקום:"), 2, 0)
-        grid.addWidget(self._cb_pos, 2, 1)
-        grid.setColumnStretch(1, 1)
-        lay.addLayout(grid)
-
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
-
-    def _on_bank_or_page_changed(self) -> None:
-        _refresh_target_page_and_pos_combos(
-            self._cb_bank, self._cb_page, self._cb_pos, self._n_pages, self._occupied, True
-        )
-
-    def chosen_location(self) -> Tuple[str, int]:
-        bank = str(self._cb_bank.currentData() or "")
-        slot = max(0, self._cb_page.currentIndex()) * 8 + max(0, self._cb_pos.currentIndex())
-        return bank, slot
-
-
-class PropertiesPanel(QFrame):
+class PropertiesPanel(PropertiesTargetMixin, QFrame):
     """Context-sensitive Properties & Copy/Edit panel for Bank, Page, or Item."""
 
     item_renamed = pyqtSignal(str, int, str)
@@ -200,9 +56,9 @@ class PropertiesPanel(QFrame):
     target_tempo_changed = pyqtSignal(int, int)
     target_tempo_reset = pyqtSignal(int)
     target_batch_tempo_requested = pyqtSignal(object)
+    target_batch_sts_mask_requested = pyqtSignal(tuple)
+    target_batch_sts_override_requested = pyqtSignal(str, object)
     bank_name_changed = pyqtSignal(str, str)
-    source_bank_action = pyqtSignal(str, str, str, bool)
-    source_page_action = pyqtSignal(str, str, int, str, int, bool)
     source_bank_sts_action = pyqtSignal(str, str, str, tuple, bool)
     source_page_sts_action = pyqtSignal(str, str, int, str, int, tuple, bool)
     source_multi_copy_requested = pyqtSignal(str, int, str)
@@ -221,18 +77,29 @@ class PropertiesPanel(QFrame):
         self._selected_slot: Optional[int] = 0
         self._active_focus = "bank"
         self._cur_entries: List[PreviewSlotInfo] = []
+        self._multi_entries: List[PreviewSlotInfo] = []
         self._target_pcm_ref_count: Dict[bytes, int] = {}
-        self._batch_sts_boxes: List[QCheckBox] = []
-        self._perf_labels: Dict[Tuple[str, str, int], str] = {}
         self._perf_tabs_data: List[Tuple[str, Sequence[PerfChoice]]] = []
         self._target_banks: List[Tuple[str, str]] = []
         self._target_n_pages = 0
         self._occupied_slots: Set[Tuple[str, int]] = set()
         self._has_occupancy = False
         self._cur_banks: List[Tuple[str, str]] = []
+        self._cur_bank_names: Dict[str, str] = {}
         self._cur_n_pages = 0
         self._cur_slots_map: KindSlotsMap = {}
         self._multi_count = 0
+        self._state_gen = 0
+        self._pending_tempo_args: Optional[Tuple[int, int]] = None
+        self._pending_pad_vol_args: Optional[Tuple[int, int]] = None
+        self._tempo_timer = QTimer(self)
+        self._tempo_timer.setSingleShot(True)
+        self._tempo_timer.setInterval(60)
+        self._tempo_timer.timeout.connect(self._flush_pending_tempo)
+        self._pad_vol_timer = QTimer(self)
+        self._pad_vol_timer.setSingleShot(True)
+        self._pad_vol_timer.setInterval(60)
+        self._pad_vol_timer.timeout.connect(self._flush_pending_pad_volume)
 
         self._init_ui()
 
@@ -287,7 +154,7 @@ class PropertiesPanel(QFrame):
         lay.addWidget(self._edit_box)
 
         # Target-mode move + tempo + pad volume controls
-        self._move_btn = QPushButton("העבר למיקום...")
+        self._move_btn = QPushButton(rtl_text("העבר למיקום..."))
         self._move_btn.setObjectName("accentBtn")
         self._move_btn.clicked.connect(self._on_move_item)
         self._move_btn.setVisible(False)
@@ -317,9 +184,9 @@ class PropertiesPanel(QFrame):
         self._tempo_reset_btn.clicked.connect(self._on_tempo_reset_clicked)
         tempo_row.addWidget(tempo_lbl)
         tempo_row.addWidget(self._tempo_spin, stretch=1)
-        tempo_row.addWidget(self._tempo_apply_btn)
         tempo_row.addWidget(self._tempo_reset_btn)
         tempo_outer.addLayout(tempo_row)
+        tempo_outer.addWidget(self._tempo_apply_btn)
         self._tempo_default_lbl = QLabel("")
         self._tempo_default_lbl.setStyleSheet("font-size: 11px; color: #9CA3AF; border: none;")
         tempo_outer.addWidget(self._tempo_default_lbl)
@@ -353,39 +220,17 @@ class PropertiesPanel(QFrame):
         self._pad_vol_card.setVisible(False)
         lay.addWidget(self._pad_vol_card)
 
-        # Shared STS Performance override card
-        self._sts_card = QFrame()
-        self._sts_card.setStyleSheet(card_qss)
-        sts_lay = QVBoxLayout(self._sts_card)
-        sts_lay.setContentsMargins(10, 8, 10, 8)
-        sts_lay.setSpacing(6)
-
-        self._sts_ov_widget = QWidget()
-        ov_lay = QVBoxLayout(self._sts_ov_widget)
-        ov_lay.setContentsMargins(0, 0, 0, 0)
-        ov_lay.setSpacing(4)
-        ov_lbl = QLabel("החלף STS מתוך Performance:")
-        ov_lbl.setStyleSheet("font-weight: 700; font-size: 11px; color: #9CA3AF; border: none;")
-        ov_lay.addWidget(ov_lbl)
-        ov_row = QHBoxLayout()
-        ov_row.setContentsMargins(0, 0, 0, 0)
-        ov_row.setSpacing(5)
-        self._cb_sts_slot = QComboBox()
-        self._cb_sts_slot.addItems(list(STS_SECTIONS))
-        self._cb_sts_slot.setFixedWidth(68)
-        self._cb_sts_slot.currentIndexChanged.connect(self._sync_sts_override_ui)
-        self._btn_pick_perf = QPushButton("בחר ממסך Performances...")
-        self._btn_pick_perf.setObjectName("accentBtn")
-        self._btn_pick_perf.clicked.connect(self._on_open_perf_picker)
-        self._btn_sts_reset = QPushButton("איפוס")
-        self._btn_sts_reset.setToolTip("החזר STS לברירת המחדל של המקצב")
-        self._btn_sts_reset.clicked.connect(self._on_sts_override_reset)
-        ov_row.addWidget(self._cb_sts_slot)
-        ov_row.addWidget(self._btn_pick_perf, stretch=1)
-        ov_row.addWidget(self._btn_sts_reset)
-        ov_lay.addLayout(ov_row)
-        sts_lay.addWidget(self._sts_ov_widget)
-
+        # Shared STS card (single-item override + batch page/bank/multi mask & override)
+        self._sts_card = StsEditCard(mode=self._mode, parent=self)
+        self._sts_card.single_override_changed.connect(self.item_sts_override_changed)
+        self._sts_card.batch_mask_requested.connect(self.target_batch_sts_mask_requested)
+        self._sts_card.batch_override_requested.connect(self.target_batch_sts_override_requested)
+        # Compatibility aliases for existing tests / external inspection
+        self._sts_ov_widget = self._sts_card._ov_widget
+        self._cb_sts_slot = self._sts_card._cb_sts_slot
+        self._btn_pick_perf = self._sts_card._btn_pick_perf
+        self._btn_sts_reset = self._sts_card._btn_sts_reset
+        self._sts_ov_status_lbl = self._sts_card._status_lbl
         lay.addWidget(self._sts_card)
 
         # Source-mode target selector card
@@ -419,12 +264,9 @@ class PropertiesPanel(QFrame):
         dst_grid.setColumnStretch(1, 1)
         src_lay.addLayout(dst_grid)
 
-        self._batch_sts_widget = QWidget()
-        self._batch_sts_widget.setVisible(False)
-
         src_btns = QHBoxLayout()
         src_btns.setSpacing(6)
-        self._src_add_btn = QPushButton("+ הוסף לסט הסופי")
+        self._src_add_btn = QPushButton(rtl_text("+ הוסף לסט הסופי"))
         self._src_add_btn.setObjectName("primaryBuildBtn")
         self._src_add_btn.clicked.connect(lambda: self._emit_source_action(True))
         self._src_del_btn = QPushButton("הסר")
@@ -492,11 +334,7 @@ class PropertiesPanel(QFrame):
 
     def set_perf_choices(self, tabs_data: Sequence[Tuple[str, Sequence[PerfChoice]]]) -> None:
         self._perf_tabs_data = list(tabs_data)
-        self._perf_labels.clear()
-        for _title, items in tabs_data:
-            for sn, bf, sl, nm in items:
-                self._perf_labels[(sn, bf.upper(), sl)] = nm
-        self._sync_sts_override_ui()
+        self._sts_card.set_perf_choices(tabs_data)
 
     def set_target_choices(
         self,
@@ -523,102 +361,6 @@ class PropertiesPanel(QFrame):
         self._refresh_target_combo_states()
         self._update_source_copy_availability()
 
-    def _refresh_target_combo_states(self) -> None:
-        if self._has_occupancy and self._target_n_pages > 0:
-            total_slots = self._target_n_pages * 8
-            for i, (bf, lbl) in enumerate(self._target_banks):
-                bf_u = bf.upper()
-                occ_cnt = sum(1 for s in range(total_slots) if (bf_u, s) in self._occupied_slots)
-                bank_full = occ_cnt >= total_slots
-                bank_busy = occ_cnt > 0
-                if self._active_focus == "bank":
-                    txt = f"{lbl} (מלא)" if bank_full else (f"{lbl} (תפוס)" if bank_busy else lbl)
-                    _set_combo_item_state(self._cb_dst_bank, i, txt, not bank_busy)
-                else:
-                    _set_combo_item_state(self._cb_dst_bank, i, f"{lbl} (מלא)" if bank_full else lbl, not bank_full)
-
-        _refresh_target_page_and_pos_combos(
-            self._cb_dst_bank,
-            self._cb_dst_page,
-            self._cb_dst_pos,
-            self._target_n_pages,
-            self._occupied_slots,
-            self._has_occupancy,
-        )
-
-    def _update_source_copy_availability(self) -> None:
-        """Disable source copy button with explanation if the chosen target slot(s) already collide."""
-        if self._mode != "source":
-            return
-        dst_bank = str(self._cb_dst_bank.currentData() or self._cur_bank).upper()
-        dst_page = max(0, self._cb_dst_page.currentIndex())
-        dst_pos = max(0, self._cb_dst_pos.currentIndex())
-
-        has_items = True
-        has_collision = False
-        normal_text = "+ הוסף לסט הסופי"
-
-        if self._active_focus == "bank":
-            normal_text = "+ העתק בנק שלם ליעד"
-            bank_items = [
-                (sl, e)
-                for (bf, sl), lst in self._cur_slots_map.items()
-                if bf == self._cur_bank
-                for e in lst
-            ]
-            has_items = len(bank_items) > 0
-            if self._has_occupancy:
-                has_collision = any(
-                    (dst_bank, sl) in self._occupied_slots
-                    and not (
-                        e.is_selected
-                        and e.dst_bank is not None
-                        and e.dst_bank.upper() == dst_bank
-                        and e.dst_slot == sl
-                    )
-                    for sl, e in bank_items
-                )
-        elif self._active_focus == "page":
-            normal_text = "+ העתק עמוד שלם ליעד"
-            base_slot = self._cur_page * 8
-            page_items = [
-                (i, e)
-                for i in range(8)
-                for e in self._cur_slots_map.get((self._cur_bank, base_slot + i), [])
-            ]
-            has_items = len(page_items) > 0
-            if self._has_occupancy:
-                has_collision = any(
-                    (dst_bank, dst_page * 8 + i) in self._occupied_slots
-                    and not (
-                        e.is_selected
-                        and e.dst_bank is not None
-                        and e.dst_bank.upper() == dst_bank
-                        and e.dst_slot == dst_page * 8 + i
-                    )
-                    for i, e in page_items
-                )
-        elif self._active_focus == "item" and len(self._cur_entries) == 1:
-            info = self._cur_entries[0]
-            normal_text = "עדכן מיקום יעד" if info.is_selected else "+ הוסף לסט הסופי"
-            dst_slot = dst_page * 8 + dst_pos
-            if self._has_occupancy:
-                same_slot = (
-                    info.is_selected
-                    and info.dst_bank is not None
-                    and info.dst_bank.upper() == dst_bank
-                    and info.dst_slot == dst_slot
-                )
-                has_collision = not same_slot and (dst_bank, dst_slot) in self._occupied_slots
-
-        if has_collision:
-            self._src_add_btn.setEnabled(False)
-            self._src_add_btn.setText("חסום — קיימת התנגשות ביעד")
-            self._src_add_btn.setToolTip("המיקום שנבחר ביעד כבר תפוס. בחר יעד פנוי כדי להעתיק.")
-        else:
-            self._src_add_btn.setEnabled(has_items)
-            self._src_add_btn.setText(normal_text)
-            self._src_add_btn.setToolTip("")
 
     def set_multi_selected_count(self, count: int) -> None:
         """Update the multi-selection count and show/hide the batch copy button in source mode."""
@@ -643,14 +385,6 @@ class PropertiesPanel(QFrame):
                 self._lbl_dst_pos.setVisible(True)
                 self._cb_dst_pos.setVisible(True)
 
-    def get_batch_sts_mask(self) -> Tuple[str, ...]:
-        """Return the currently checked STS sections for batch Page/Bank copy."""
-        if self._current_kind != "style":
-            return STS_SECTIONS
-        if not self._batch_sts_boxes:
-            return STS_SECTIONS
-        return tuple(sec for sec, cb in zip(STS_SECTIONS, self._batch_sts_boxes) if cb.isChecked())
-
     def update_state(
         self,
         kind: str,
@@ -664,21 +398,50 @@ class PropertiesPanel(QFrame):
         slots_map: KindSlotsMap,
         bank_names: Dict[str, str],
         target_pcm_ref_count: Dict[bytes, int],
+        multi_entries: Optional[Sequence[PreviewSlotInfo]] = None,
     ) -> None:
+        self._state_gen += 1
+        my_gen = self._state_gen
+        new_entries = (
+            slots_map.get((cur_bank, cur_page * 8 + selected_slot), [])
+            if selected_slot is not None
+            else []
+        )
+        same_item = (
+            self._mode == "target"
+            and kind == self._current_kind
+            and active_focus == "item"
+            and len(self._cur_entries) == 1
+            and len(new_entries) == 1
+            and new_entries[0].item_index == self._cur_entries[0].item_index
+        )
+        if self._tempo_timer.isActive():
+            self._tempo_timer.stop()
+            if same_item and kind == "style" and self._multi_count <= 1:
+                self._flush_pending_tempo()
+            else:
+                self._pending_tempo_args = None
+        if self._pad_vol_timer.isActive():
+            self._pad_vol_timer.stop()
+            if same_item and kind == "pad":
+                self._flush_pending_pad_volume()
+            else:
+                self._pending_pad_vol_args = None
+        if self._state_gen != my_gen:
+            return
+
         self._current_kind = kind
         self._cur_bank = cur_bank
         self._cur_page = cur_page
         self._selected_slot = selected_slot
         self._active_focus = active_focus
         self._cur_banks = list(banks)
+        self._cur_bank_names = {k.upper(): v for k, v in bank_names.items() if v}
         self._cur_n_pages = n_pages
         self._cur_slots_map = slots_map
         self._target_pcm_ref_count = target_pcm_ref_count
-        self._cur_entries = (
-            slots_map.get((cur_bank, cur_page * 8 + selected_slot), [])
-            if selected_slot is not None
-            else []
-        )
+        self._cur_entries = new_entries
+        self._multi_entries = list(multi_entries) if multi_entries else []
         bank_lbl = next((lbl for bf, lbl in banks if bf.upper() == cur_bank), cur_bank)
 
         if self._mode == "source":
@@ -688,65 +451,27 @@ class PropertiesPanel(QFrame):
 
     @staticmethod
     def _ltr(val: object) -> str:
-        return f"\u2066{val}\u2069"
+        return ltr(val)
 
     @staticmethod
     def _rtl_doc(body_html: str) -> str:
-        return f"<div style='text-align: right; line-height: 1.6;'>{body_html}</div>"
+        return rtl_doc(body_html)
 
     @staticmethod
     def _kv_rows(rows: Sequence[Tuple[str, str]]) -> str:
-        return "".join(
-            f"<div style='margin-bottom: 4px;'><span style='color:#9CA3AF;'><b>{k}:</b></span> &nbsp;{v}</div>"
-            for k, v in rows
-        )
+        return kv_rows(rows)
 
-    def _sync_sts_override_ui(self) -> None:
+    def _sync_sts_override_ui(self) -> bool:
         if (
             self._current_kind != "style"
             or self._active_focus != "item"
             or len(self._cur_entries) != 1
         ):
-            self._sts_ov_widget.setVisible(False)
-            return
-        info = self._cur_entries[0]
-        can_edit = self._mode == "target" or info.is_selected
-        self._sts_ov_widget.setVisible(can_edit)
-        if not can_edit:
-            return
-        is_v1 = not info.format_name or info.format_name == "PerfV1.0"
-        self._cb_sts_slot.setEnabled(is_v1)
-        self._btn_pick_perf.setEnabled(is_v1 and bool(self._perf_tabs_data))
-        if not is_v1:
-            self._btn_pick_perf.setToolTip("החלפת STS זמינה רק במקצבי PerfV1.0 (Pa600)")
-            self._btn_sts_reset.setEnabled(False)
-            return
-        self._btn_pick_perf.setToolTip("")
-        sec = self._cb_sts_slot.currentText() or "STS1"
-        ov = info.sts_overrides.get(sec)
-        self._btn_sts_reset.setEnabled(ov is not None)
+            return self._sts_card.sync_single(None, False)
+        return self._sts_card.sync_single(self._cur_entries[0], True)
 
     def _compute_group_ram_stats(self, entries: Sequence[PreviewSlotInfo]) -> Tuple[float, float, float]:
-        mib_div = 1024 * 1024
-        all_pcm: Dict[bytes, int] = {}
-        unsel_pcm: Dict[bytes, int] = {}
-        sel_pcm: Dict[bytes, int] = {}
-        sel_counts: Dict[bytes, int] = {}
-        for e in entries:
-            all_pcm.update(e.pcm_hashes)
-            if e.is_selected:
-                for h, sz in e.pcm_hashes.items():
-                    sel_pcm[h] = sz
-                    sel_counts[h] = sel_counts.get(h, 0) + 1
-            else:
-                unsel_pcm.update(e.pcm_hashes)
-        unique_mb = sum(all_pcm.values()) / mib_div
-        add_mb = sum(sz for h, sz in unsel_pcm.items() if h not in self._target_pcm_ref_count) / mib_div
-        rem_mb = (
-            sum(sz for h, sz in sel_pcm.items() if self._target_pcm_ref_count.get(h, 0) == sel_counts.get(h, 0))
-            / mib_div
-        )
-        return unique_mb, add_mb, rem_mb
+        return compute_group_ram_stats(entries, self._target_pcm_ref_count)
 
     def _render_source(
         self,
@@ -783,8 +508,7 @@ class PropertiesPanel(QFrame):
             self._cb_dst_page.setVisible(False)
             self._lbl_dst_pos.setVisible(False)
             self._cb_dst_pos.setVisible(False)
-            self._batch_sts_widget.setVisible(False)
-            self._src_add_btn.setText("+ העתק בנק שלם ליעד")
+            self._src_add_btn.setText(rtl_text("+ העתק בנק שלם ליעד"))
             self._src_del_btn.setText("הסר בנק")
 
             entries = [e for (bf, _sl), lst in slots_map.items() if bf == self._cur_bank for e in lst]
@@ -807,14 +531,13 @@ class PropertiesPanel(QFrame):
 
         if self._active_focus == "page":
             self._badge.setText(f"סט מקור ({self._set_name}) • עמוד")
-            self._title.setText(f"{bank_lbl} | עמוד {self._ltr(f'P{self._cur_page + 1}')}")
+            self._title.setText(rtl_text(f"{bank_lbl} | עמוד {ltr_token(f'P{self._cur_page + 1}')}"))
             self._lbl_dst_page.setVisible(True)
             self._cb_dst_page.setVisible(True)
             self._cb_dst_page.setCurrentIndex(self._cur_page)
             self._lbl_dst_pos.setVisible(False)
             self._cb_dst_pos.setVisible(False)
-            self._batch_sts_widget.setVisible(False)
-            self._src_add_btn.setText("+ העתק עמוד שלם ליעד")
+            self._src_add_btn.setText(rtl_text("+ העתק עמוד שלם ליעד"))
             self._src_del_btn.setText("הסר עמוד")
 
             base_slot = self._cur_page * 8
@@ -839,7 +562,7 @@ class PropertiesPanel(QFrame):
         slot_num = (self._selected_slot or 0) + 1
         self._badge.setText(f"סט מקור ({self._set_name}) • {kind_title}")
         if not self._cur_entries:
-            self._title.setText(f"{bank_lbl} | {self._ltr(f'P{self._cur_page + 1}')} | מיקום {slot_num}")
+            self._title.setText(rtl_text(f"{bank_lbl} | {ltr_token(f'P{self._cur_page + 1}')} | מיקום {slot_num}"))
             self._src_box.setVisible(False)
             self._body_lbl.setText(self._rtl_doc("משבצת ריקה בסט המקור."))
             return
@@ -848,11 +571,9 @@ class PropertiesPanel(QFrame):
         self._title.setText(info.name)
         if kind == "style":
             self._sync_sts_override_ui()
-            self._sts_card.setVisible(self._sts_ov_widget.isVisible())
         else:
             self._sts_card.setVisible(False)
 
-        self._batch_sts_widget.setVisible(False)
         self._lbl_dst_page.setVisible(True)
         self._cb_dst_page.setVisible(True)
         self._lbl_dst_pos.setVisible(True)
@@ -868,7 +589,7 @@ class PropertiesPanel(QFrame):
         self._cb_dst_pos.setCurrentIndex(max(0, tgt_pos - 1))
 
         self._src_add_btn.setEnabled(True)
-        self._src_add_btn.setText("עדכן מיקום יעד" if info.is_selected else "+ הוסף לסט הסופי")
+        self._src_add_btn.setText("עדכן מיקום יעד" if info.is_selected else rtl_text("+ הוסף לסט הסופי"))
         self._src_del_btn.setVisible(not is_multi_source and info.is_selected)
         self._src_del_btn.setText("הסר מהסט")
         if is_multi_source:
@@ -929,7 +650,7 @@ class PropertiesPanel(QFrame):
 
             if kind == "style" and self._cur_bank.startswith("FAVORITE"):
                 self._edit_box.setVisible(True)
-                self._name_edit.setPlaceholderText("שם בנק מותאם (עד 17 תווים)...")
+                self._name_edit.setPlaceholderText(rtl_text("שם בנק מותאם (עד 17 תווים)..."))
                 self._name_edit.setText(custom)
                 self._save_btn.setText("עדכן שם בנק")
 
@@ -939,11 +660,12 @@ class PropertiesPanel(QFrame):
 
             if kind == "style" and occupied > 0:
                 self._tempo_card.setVisible(True)
-                self._tempo_apply_btn.setText(f"החל על הבנק ({occupied})")
+                self._tempo_apply_btn.setText(rtl_text(f"החל על הבנק ({occupied})"))
                 self._tempo_apply_btn.setVisible(True)
                 self._tempo_reset_btn.setEnabled(True)
                 self._tempo_default_lbl.setText(f"החל טמפו אחיד על {occupied} מקצבים בבנק")
                 self._tempo_default_lbl.setStyleSheet("font-size: 11px; color: #9CA3AF; border: none;")
+                self._sts_card.sync_batch(bank_entries, "הבנק")
 
             self._body_lbl.setText(
                 self._rtl_doc(
@@ -959,46 +681,41 @@ class PropertiesPanel(QFrame):
 
         if self._active_focus == "page":
             self._badge.setText(f"הסט הסופי • מאפייני עמוד ({kind_title})")
-            self._title.setText(f"{bank_lbl} | עמוד {self._ltr(f'P{self._cur_page + 1}')}")
+            self._title.setText(rtl_text(f"{bank_lbl} | עמוד {ltr_token(f'P{self._cur_page + 1}')}"))
             base_slot = self._cur_page * 8
             page_entries: List[PreviewSlotInfo] = []
             occupied = 0
-            slot_lines: List[str] = []
+            entries_by_pos: List[List[PreviewSlotInfo]] = []
             for i in range(8):
                 entries = slots_map.get((self._cur_bank, base_slot + i), [])
+                entries_by_pos.append(entries)
                 if entries:
                     occupied += 1
                     page_entries.extend(entries)
-                    if len(entries) == 1:
-                        slot_lines.append(
-                            f"• <b>{i + 1}:</b> {self._ltr(entries[0].name)} <span style='color:#9CA3AF;'>({self._ltr(entries[0].source_set)})</span>"
-                        )
-                    else:
-                        slot_lines.append(f"• <b>{i + 1}:</b> <span style='color:#F87171;'>התנגשות ({len(entries)})</span>")
-                else:
-                    slot_lines.append(f"• <b>{i + 1}:</b> <span style='color:#6B7280'>ריק</span>")
 
             pcm_mb, _, _ = self._compute_group_ram_stats(page_entries)
             self._remove_page_btn.setVisible(occupied > 0)
             if kind == "style" and occupied > 0:
                 self._tempo_card.setVisible(True)
-                self._tempo_apply_btn.setText(f"החל על העמוד ({occupied})")
+                self._tempo_apply_btn.setText(rtl_text(f"החל על העמוד ({occupied})"))
                 self._tempo_apply_btn.setVisible(True)
                 self._tempo_reset_btn.setEnabled(True)
                 self._tempo_default_lbl.setText(f"החל טמפו אחיד על {occupied} מקצבים בעמוד")
                 self._tempo_default_lbl.setStyleSheet("font-size: 11px; color: #9CA3AF; border: none;")
+                self._sts_card.sync_batch(page_entries, "העמוד")
             html = self._kv_rows([
                 ("משבצות תפוסות", self._ltr(f"{occupied} / 8")),
                 ("נפח PCM ייחודי", self._ltr(f"{pcm_mb:.2f} MB")),
             ])
-            html += "<hr style='border:none; border-top:1px solid #3A3F47; margin:8px 0;'>" + "<br>".join(slot_lines)
+            html += "<hr style='border:none; border-top:1px solid #3A3F47; margin:8px 0;'>"
+            html += slot_list_table(entries_by_pos)
             self._body_lbl.setText(self._rtl_doc(html))
             return
 
         slot_num = (self._selected_slot or 0) + 1
         self._badge.setText(f"הסט הסופי • מאפייני פריט ({kind_title})")
         if not self._cur_entries:
-            self._title.setText(f"{bank_lbl} | {self._ltr(f'P{self._cur_page + 1}')} | מיקום {slot_num}")
+            self._title.setText(rtl_text(f"{bank_lbl} | {ltr_token(f'P{self._cur_page + 1}')} | מיקום {slot_num}"))
             self._body_lbl.setText(self._rtl_doc("משבצת ריקה בסט הסופי."))
             return
 
@@ -1015,7 +732,7 @@ class PropertiesPanel(QFrame):
         info = self._cur_entries[0]
         self._title.setText(info.name)
         self._edit_box.setVisible(True)
-        self._name_edit.setPlaceholderText("שם הפריט (עד 17 תווים)...")
+        self._name_edit.setPlaceholderText(rtl_text("שם הפריט (עד 17 תווים)..."))
         self._name_edit.setText(info.name)
         self._save_btn.setText("עדכן שם")
         self._move_btn.setVisible(True)
@@ -1026,9 +743,14 @@ class PropertiesPanel(QFrame):
             self._tempo_reset_btn.setEnabled(True)
             self._tempo_default_lbl.setText(f"נבחרו {self._multi_count} מקצבים (Ctrl+לחיצה) לעדכון טמפו")
             self._tempo_default_lbl.setStyleSheet("font-size: 11px; color: #A78BFA; border: none;")
+            batch_entries = (
+                self._multi_entries
+                if len(self._multi_entries) > 1
+                else [e for e in self._cur_entries if e is not None]
+            )
+            self._sts_card.sync_batch(batch_entries, f"{len(batch_entries)} נבחרים")
         elif kind == "style":
             self._sync_sts_override_ui()
-            self._sts_card.setVisible(self._sts_ov_widget.isVisible())
             self._tempo_card.setVisible(True)
             self._tempo_apply_btn.setVisible(False)
             cur_bpm = info.tempo if info.tempo is not None else 120
@@ -1042,10 +764,10 @@ class PropertiesPanel(QFrame):
                 self._tempo_default_lbl.setText("ברירת מחדל: לא זמינה")
                 self._tempo_default_lbl.setStyleSheet("font-size: 11px; color: #9CA3AF; border: none;")
             elif is_modified:
-                self._tempo_default_lbl.setText(f"ברירת מחדל (מקור): {def_bpm} BPM (שונה)")
+                self._tempo_default_lbl.setText(rtl_text(f"ברירת מחדל (מקור): {ltr_token(f'{def_bpm} BPM')} (שונה)"))
                 self._tempo_default_lbl.setStyleSheet("font-size: 11px; color: #F59E0B; border: none;")
             else:
-                self._tempo_default_lbl.setText(f"ברירת מחדל (מקור): {def_bpm} BPM (ללא שינוי)")
+                self._tempo_default_lbl.setText(rtl_text(f"ברירת מחדל (מקור): {ltr_token(f'{def_bpm} BPM')} (ללא שינוי)"))
                 self._tempo_default_lbl.setStyleSheet("font-size: 11px; color: #34D399; border: none;")
         elif kind == "pad":
             self._pad_vol_card.setVisible(True)
@@ -1132,8 +854,12 @@ class PropertiesPanel(QFrame):
             for (bf, sl), lst in self._cur_slots_map.items()
             if lst
         }
+        move_banks: List[Tuple[str, str]] = []
+        for bf, lbl in self._cur_banks:
+            custom = self._cur_bank_names.get(bf.upper(), "").strip() if self._current_kind == "style" else ""
+            move_banks.append((bf, f"{custom} ({lbl})" if custom else lbl))
         dlg = _MoveTargetDialog(
-            self._cur_banks,
+            move_banks,
             self._cur_n_pages,
             self._cur_bank,
             cur_slot,
@@ -1144,6 +870,35 @@ class PropertiesPanel(QFrame):
             dst_bank, dst_slot = dlg.chosen_location()
             self.target_item_moved.emit(self._current_kind, self._cur_entries[0].item_index, dst_bank, dst_slot)
 
+    def _flush_pending_tempo(self) -> None:
+        args = self._pending_tempo_args
+        self._pending_tempo_args = None
+        if (
+            args is None
+            or self._mode != "target"
+            or self._current_kind != "style"
+            or self._active_focus != "item"
+            or len(self._cur_entries) != 1
+            or self._multi_count > 1
+            or self._cur_entries[0].item_index != args[0]
+        ):
+            return
+        self.target_tempo_changed.emit(args[0], args[1])
+
+    def _flush_pending_pad_volume(self) -> None:
+        args = self._pending_pad_vol_args
+        self._pending_pad_vol_args = None
+        if (
+            args is None
+            or self._mode != "target"
+            or self._current_kind != "pad"
+            or self._active_focus != "item"
+            or len(self._cur_entries) != 1
+            or self._cur_entries[0].item_index != args[0]
+        ):
+            return
+        self.target_pad_volume_changed.emit(args[0], args[1])
+
     def _on_tempo_changed(self, bpm: int) -> None:
         if (
             self._mode != "target"
@@ -1153,9 +908,12 @@ class PropertiesPanel(QFrame):
             or self._multi_count > 1
         ):
             return
-        self.target_tempo_changed.emit(self._cur_entries[0].item_index, bpm)
+        self._pending_tempo_args = (self._cur_entries[0].item_index, bpm)
+        self._tempo_timer.start()
 
     def _on_tempo_reset_clicked(self) -> None:
+        self._tempo_timer.stop()
+        self._pending_tempo_args = None
         if self._mode != "target" or self._current_kind != "style":
             return
         if self._active_focus in ("bank", "page") or self._multi_count > 1:
@@ -1167,7 +925,8 @@ class PropertiesPanel(QFrame):
         self._pad_vol_lbl.setText(f"{pct}%")
         if self._mode != "target" or self._current_kind != "pad" or self._active_focus != "item" or len(self._cur_entries) != 1:
             return
-        self.target_pad_volume_changed.emit(self._cur_entries[0].item_index, pct)
+        self._pending_pad_vol_args = (self._cur_entries[0].item_index, pct)
+        self._pad_vol_timer.start()
 
     def _on_pad_volume_reset(self) -> None:
         self._pad_vol_slider.setValue(100)
@@ -1181,28 +940,10 @@ class PropertiesPanel(QFrame):
         self.source_multi_copy_requested.emit(dst_bank, dst_page, placement_mode)
 
     def _on_open_perf_picker(self) -> None:
-        if self._current_kind != "style" or self._active_focus != "item" or len(self._cur_entries) != 1:
-            return
-        if self._mode == "source" and not self._cur_entries[0].is_selected:
-            return
-        sec = self._cb_sts_slot.currentText() or "STS1"
-        cur_ov = self._cur_entries[0].sts_overrides.get(sec)
-        dlg = PerfPickerDialog(sec, self._perf_tabs_data, current_override=cur_ov, parent=self)
-        if dlg.exec():
-            if dlg.revert_to_default:
-                self.item_sts_override_changed.emit("style", self._cur_entries[0].item_index, sec, None)
-            elif dlg.chosen_perf_ref is not None:
-                self.item_sts_override_changed.emit(
-                    "style", self._cur_entries[0].item_index, sec, dlg.chosen_perf_ref
-                )
+        self._sts_card._on_open_perf_picker()
 
     def _on_sts_override_reset(self) -> None:
-        if self._current_kind != "style" or self._active_focus != "item" or len(self._cur_entries) != 1:
-            return
-        if self._mode == "source" and not self._cur_entries[0].is_selected:
-            return
-        sec = self._cb_sts_slot.currentText() or "STS1"
-        self.item_sts_override_changed.emit("style", self._cur_entries[0].item_index, sec, None)
+        self._sts_card._on_override_reset()
 
     def _emit_source_action(self, add: bool) -> None:
         if self._mode != "source":
@@ -1210,15 +951,11 @@ class PropertiesPanel(QFrame):
         kind = self._current_kind
         dst_bank = str(self._cb_dst_bank.currentData() or self._cur_bank)
         if self._active_focus == "bank":
-            self.source_bank_action.emit(kind, self._cur_bank, dst_bank, add)
-            self.source_bank_sts_action.emit(kind, self._cur_bank, dst_bank, self.get_batch_sts_mask(), add)
+            self.source_bank_sts_action.emit(kind, self._cur_bank, dst_bank, STS_SECTIONS, add)
         elif self._active_focus == "page":
             dst_page = max(0, self._cb_dst_page.currentIndex())
-            self.source_page_action.emit(
-                kind, self._cur_bank, self._cur_page, dst_bank, dst_page, add
-            )
             self.source_page_sts_action.emit(
-                kind, self._cur_bank, self._cur_page, dst_bank, dst_page, self.get_batch_sts_mask(), add
+                kind, self._cur_bank, self._cur_page, dst_bank, dst_page, STS_SECTIONS, add
             )
         elif self._active_focus == "item" and len(self._cur_entries) == 1:
             dst_slot = max(0, self._cb_dst_page.currentIndex()) * 8 + max(0, self._cb_dst_pos.currentIndex())

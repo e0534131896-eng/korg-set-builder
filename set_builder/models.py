@@ -18,31 +18,25 @@ DEFAULT_SETS_ROOT: Path = (
     if getattr(sys, "frozen", False)
     else Path(__file__).resolve().parent.parent / "sets"
 )
+DEFAULT_OUT_SET: Path = DEFAULT_SETS_ROOT / "סופי.SET"
 
 STYLE_BANKS: List[Tuple[str, str]] = [
     *[(f"FAVORITE{i:02d}.STY", f"Fav {i}") for i in range(1, 13)],
     *[(f"USER{i:02d}.STY", f"User {i}") for i in range(1, 4)],
 ]
 STYLE_FILE_TO_LABEL = {f.upper(): lbl for f, lbl in STYLE_BANKS}
-STYLE_LABEL_TO_FILE = {lbl: f.upper() for f, lbl in STYLE_BANKS}
 
 PERF_BANKS: List[Tuple[str, str]] = [(f"BANK{i:02d}.PRF", f"Perf {i}") for i in range(1, 9)]
 PERF_FILE_TO_LABEL = {f.upper(): lbl for f, lbl in PERF_BANKS}
-PERF_LABEL_TO_FILE = {lbl: f.upper() for f, lbl in PERF_BANKS}
 
 PAD_BANKS: List[Tuple[str, str]] = [(f"USER{i:02d}.PAD", f"Pad {i}") for i in range(1, 11)]
 PAD_FILE_TO_LABEL = {f.upper(): lbl for f, lbl in PAD_BANKS}
-PAD_LABEL_TO_FILE = {lbl: f.upper() for f, lbl in PAD_BANKS}
 
 STS_SECTIONS = ("STS1", "STS2", "STS3", "STS4")
 
 
 def slot_to_page_pos(slot_idx: int) -> Tuple[str, int]:
     return f"P{(slot_idx // 8) + 1}", (slot_idx % 8) + 1
-
-
-def page_pos_to_slot(page_str: str, pos_num: int) -> int:
-    return (int(page_str[1:]) - 1) * 8 + (pos_num - 1)
 
 
 @dataclass

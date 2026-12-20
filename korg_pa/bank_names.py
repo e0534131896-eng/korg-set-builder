@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import struct
 from typing import Dict, List, Tuple
+import warnings
 
 from .korf import KorfBuildItem, build_korf_bytes, parse_korf_file
 from .merger import _write_bytes
@@ -14,6 +15,7 @@ FAVORITE_BANK_FILES: Tuple[str, ...] = tuple(f"FAVORITE{i:02d}.STY" for i in ran
 _DEFAULT_SENTINEL = "{_#^#_}"
 _GLOBAL_EDIT_HEADER = b"\x0e\x01\x00\x18"
 _GLOBAL_EDIT_TAG = b"\x0a\x03\x00\x10"
+_GLOBAL_SUB_EXTRA_META = b"\x03\x00\x00"
 
 
 def read_favorite_bank_names(set_dir: Path) -> Dict[str, str]:
@@ -31,18 +33,23 @@ def read_favorite_bank_names(set_dir: Path) -> Dict[str, str]:
             parts = raw[12:].split(b"\x00")
             names: Dict[str, str] = {}
             for idx in range(min(count, 12, len(parts))):
-                text = parts[idx].decode("ascii", errors="replace").strip()
+                text = parts[idx].decode("latin-1", errors="replace").strip()
                 if text and text != _DEFAULT_SENTINEL:
                     names[f"FAVORITE{idx + 1:02d}.STY"] = text
             return names
     return {}
 
 
-def write_favorite_bank_names(set_dir: Path, names_by_bank: Dict[str, str]) -> None:
+def write_favorite_bank_names(set_dir: Path, names_by_bank: Dict[str, str]) -> bool:
     """Write custom Favorite Style bank names into `GLOBAL/SETUP.GBL` (`GlobalEdit`)."""
     gbl_path = Path(set_dir) / "GLOBAL" / "SETUP.GBL"
     if not gbl_path.is_file():
-        return
+        warnings.warn(
+            f"Cannot write Favorite bank names: missing {gbl_path}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return False
     kf = parse_korf_file(gbl_path)
 
     strings_12: List[str] = []
@@ -52,10 +59,10 @@ def write_favorite_bank_names(set_dir: Path, names_by_bank: Dict[str, str]) -> N
         if not val:
             val = _DEFAULT_SENTINEL
         else:
-            val = val.encode("ascii", errors="replace").decode("ascii")[:17]
+            val = val.encode("latin-1", errors="replace").decode("latin-1")[:17]
         strings_12.append(val)
 
-    body = struct.pack(">I", 12) + b"".join(s.encode("ascii") + b"\x00" for s in strings_12)
+    body = struct.pack(">I", 12) + b"".join(s.encode("latin-1") + b"\x00" for s in strings_12)
     raw_chunk = _GLOBAL_EDIT_HEADER + struct.pack(">I", len(body)) + body
 
     items: List[KorfBuildItem] = []
@@ -97,10 +104,11 @@ def write_favorite_bank_names(set_dir: Path, names_by_bank: Dict[str, str]) -> N
                 resource_type=0x03,
                 bank_id=12,
                 slot_index=4,
-                extra_meta=b"\x00\x00\x00",
+                extra_meta=_GLOBAL_SUB_EXTRA_META,
                 chunk_tag=_GLOBAL_EDIT_TAG,
                 payload=raw_chunk,
             )
         )
 
     _write_bytes(gbl_path, build_korf_bytes(items))
+    return True

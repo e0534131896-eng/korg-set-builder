@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
@@ -20,10 +21,19 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .models import PERF_BANKS, BuilderItem
-from .theme import STUDIO_QSS
+from .models import PERF_BANKS
+from .theme import STUDIO_QSS, rtl_text
 
-PerfChoice = Tuple[str, str, int, str]  # (source_set, bank_file, slot_index, display_name)
+PerfChoice = Union[
+    Tuple[str, str, int, str],
+    Tuple[str, str, int, str, str, int],
+]  # (source_set, bank_file, slot_index, display_name[, display_bank_file, display_slot_index])
+
+
+def _display_pos(ch: PerfChoice) -> Tuple[str, int]:
+    if len(ch) == 6:
+        return (ch[4].upper(), ch[5])
+    return (ch[1].upper(), ch[2])
 
 
 class _PerfLcdTab(QWidget):
@@ -35,9 +45,16 @@ class _PerfLcdTab(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self._by_slot: Dict[Tuple[str, int], PerfChoice] = {
-            (bf.upper(), sl): (sn, bf.upper(), sl, nm) for sn, bf, sl, nm in items
-        }
+        self._by_slot: Dict[Tuple[str, int], PerfChoice] = {}
+        for ch in items:
+            if len(ch) == 6:
+                sn, bf, sl, nm, d_bf, d_sl = ch
+                d_bf_u = d_bf.upper()
+                self._by_slot[(d_bf_u, d_sl)] = (sn, bf.upper(), sl, nm, d_bf_u, d_sl)
+            else:
+                sn, bf, sl, nm = ch
+                bf_u = bf.upper()
+                self._by_slot[(bf_u, sl)] = (sn, bf_u, sl, nm)
         self._cur_bank = PERF_BANKS[0][0]
         self._cur_page = 0
         self._selected_slot: Optional[int] = 0
@@ -283,6 +300,9 @@ class PerfPickerDialog(QDialog):
         self._tabs_widgets: List[Tuple[str, _PerfLcdTab]] = []
         self._all_items: List[Tuple[int, PerfChoice]] = []
 
+        help_sc = QShortcut(QKeySequence("F1"), self)
+        help_sc.activated.connect(self._open_context_help)
+
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(8)
@@ -291,7 +311,7 @@ class PerfPickerDialog(QDialog):
         search_row.setSpacing(8)
         search_row.addWidget(QLabel("חיפוש מהיר:"))
         self._search_edit = QLineEdit()
-        self._search_edit.setPlaceholderText("הקלד שם Performance לסינון וקפיצה למיקום...")
+        self._search_edit.setPlaceholderText(rtl_text("הקלד שם Performance לסינון וקפיצה למיקום..."))
         self._search_edit.textChanged.connect(self._on_search_changed)
         search_row.addWidget(self._search_edit, stretch=1)
         lay.addLayout(search_row)
@@ -319,13 +339,21 @@ class PerfPickerDialog(QDialog):
         lay.addWidget(self._tabs, stretch=1)
 
         if current_override is not None:
+            ov_sn, ov_bf, ov_sl = (
+                current_override[0],
+                current_override[1].upper(),
+                current_override[2],
+            )
             for tab_idx, (_title, w) in enumerate(self._tabs_widgets):
-                if (current_override[1].upper(), current_override[2]) in w._by_slot:
-                    ch = w._by_slot[(current_override[1].upper(), current_override[2])]
-                    if ch[0] == current_override[0]:
+                matched = False
+                for (disp_bf, disp_sl), ch in w._by_slot.items():
+                    if ch[0] == ov_sn and ch[1].upper() == ov_bf and ch[2] == ov_sl:
                         self._tabs.setCurrentIndex(tab_idx)
-                        w.jump_to(current_override[1], current_override[2])
+                        w.jump_to(disp_bf, disp_sl)
+                        matched = True
                         break
+                if matched:
+                    break
 
         btn_row = QHBoxLayout()
         btn_pick = QPushButton(f"בחר ל-{sts_section}")
@@ -345,6 +373,11 @@ class PerfPickerDialog(QDialog):
         btn_row.addWidget(btn_cancel)
         lay.addLayout(btn_row)
 
+    def _open_context_help(self) -> None:
+        from .help import HelpDialog
+
+        HelpDialog(self, initial_topic="sts_editing").exec()
+
     def _on_search_changed(self, text: str) -> None:
         q = text.strip().lower()
         self._search_list.clear()
@@ -352,10 +385,11 @@ class PerfPickerDialog(QDialog):
             self._search_list.setVisible(False)
             return
         for tab_idx, ch in self._all_items:
-            sn, bf, sl, nm = ch
+            nm = ch[3]
+            disp_bf, disp_sl = _display_pos(ch)
             if q in nm.lower():
                 tab_title = self._tabs_widgets[tab_idx][0]
-                it = QListWidgetItem(f"{nm}  —  [{tab_title} | {bf} #{sl + 1}]")
+                it = QListWidgetItem(f"{nm}  —  [{tab_title} | {disp_bf} #{disp_sl + 1}]")
                 it.setData(Qt.ItemDataRole.UserRole, (tab_idx, ch))
                 self._search_list.addItem(it)
                 if self._search_list.count() >= 40:
@@ -364,8 +398,9 @@ class PerfPickerDialog(QDialog):
 
     def _on_search_item_clicked(self, item: QListWidgetItem) -> None:
         tab_idx, ch = item.data(Qt.ItemDataRole.UserRole)
+        disp_bf, disp_sl = _display_pos(ch)
         self._tabs.setCurrentIndex(tab_idx)
-        self._tabs_widgets[tab_idx][1].jump_to(ch[1], ch[2])
+        self._tabs_widgets[tab_idx][1].jump_to(disp_bf, disp_sl)
 
     def _on_search_item_dbl(self, item: QListWidgetItem) -> None:
         self._on_search_item_clicked(item)
