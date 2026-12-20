@@ -100,7 +100,8 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
         self._redo_stack: List[Tuple[Dict[SelectionKey, SelectedEntry], Dict[str, str], Dict[Tuple[str, str, int], Tuple[str, ...]]]] = []
         self._undo_in_progress = False
         self._current_snapshot = self._capture_undo_snapshot()
-        self._enable_autosave = enable_autosave
+        self._autosave_allowed = enable_autosave
+        self._enable_autosave = enable_autosave and self._settings.enable_autosave
         self._autosave_path = autosave_path or self.DEFAULT_AUTOSAVE_PATH
         self._auto_relocate_perfs = self._settings.auto_relocate_perfs
         self._auto_relocate_pads = self._settings.auto_relocate_pads
@@ -605,6 +606,7 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
             active_relocate_perfs=self._auto_relocate_perfs,
             active_relocate_pads=self._auto_relocate_pads,
             on_check_updates=lambda: self.check_for_updates(silent=False),
+            on_report_bug=lambda: self._on_report_bug(),
             parent=self,
         )
         if dlg.exec() != dlg.DialogCode.Accepted:
@@ -615,6 +617,9 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
             or new_settings.auto_relocate_pads != self._auto_relocate_pads
         )
         self._settings = new_settings
+        self._enable_autosave = self._autosave_allowed and self._settings.enable_autosave
+        if not self._enable_autosave:
+            self._autosave_timer.stop()
         try:
             save_app_settings(self._settings, self._settings_path)
         except OSError:

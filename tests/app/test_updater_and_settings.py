@@ -95,9 +95,24 @@ def test_settings_persistence_and_corrupt_fallback(tmp_path: Path) -> None:
     assert load_app_settings(path) == AppSettings()
 
     # Save and reload
-    custom = AppSettings(auto_check_updates=False, auto_relocate_perfs=True, auto_relocate_pads=True)
+    custom = AppSettings(
+        auto_check_updates=False,
+        auto_relocate_perfs=True,
+        auto_relocate_pads=True,
+        default_sets_dir=r"D:\Korg\Sets",
+        default_export_dir=r"D:\Korg\Out",
+        enable_autosave=False,
+    )
     save_app_settings(custom, path)
     assert load_app_settings(path) == custom
+
+    # Legacy JSON missing new fields -> safe defaults
+    path.write_text('{"auto_check_updates": false}', encoding="utf-8")
+    legacy = load_app_settings(path)
+    assert legacy.auto_check_updates is False
+    assert legacy.default_sets_dir == ""
+    assert legacy.default_export_dir == ""
+    assert legacy.enable_autosave is True
 
     # Corrupt file -> safe defaults
     path.write_text("{not valid json", encoding="utf-8")
@@ -121,14 +136,25 @@ def test_settings_dialog_and_main_window_integration(qapp, tmp_path: Path) -> No
         assert win._auto_relocate_perfs is False
         assert win._auto_relocate_pads is True
 
+        bug_called: list[bool] = []
         dlg = SettingsDialog(
             settings=win._settings,
             active_relocate_perfs=win._auto_relocate_perfs,
             active_relocate_pads=win._auto_relocate_pads,
+            on_report_bug=lambda: bug_called.append(True),
             parent=win,
         )
+        assert dlg._sidebar.count() == 3
+        dlg._sidebar.setCurrentRow(2)
+        assert dlg._stack.currentIndex() == 2
+        dlg._btn_report_bug.click()
+        assert bug_called == [True]
+
         dlg._chk_auto_updates.setChecked(False)
         dlg._chk_relocate_perfs.setChecked(True)
+        dlg._chk_autosave.setChecked(False)
+        dlg._edit_sets_dir.setText(str(tmp_path))
+        dlg._edit_export_dir.setText(str(tmp_path))
         dlg.accept()
         with patch.object(SettingsDialog, "exec", return_value=dlg.DialogCode.Accepted), patch(
             "set_builder.main_window.SettingsDialog", return_value=dlg
@@ -139,6 +165,9 @@ def test_settings_dialog_and_main_window_integration(qapp, tmp_path: Path) -> No
         assert reloaded.auto_check_updates is False
         assert reloaded.auto_relocate_perfs is True
         assert reloaded.auto_relocate_pads is True
+        assert reloaded.enable_autosave is False
+        assert reloaded.default_sets_dir == str(tmp_path)
+        assert reloaded.default_export_dir == str(tmp_path)
         assert win._auto_relocate_perfs is True
     finally:
         win._dirty = False

@@ -1,43 +1,47 @@
 # Korg Pa600 Set Builder
 
-Desktop toolkit for inspecting, planning, and merging `.SET` folders for the **Korg Pa600** arranger keyboard with full dependency tracking (`Style / Performance / Pad -> User Sound / DrumKit -> MultiSample / DrumSample -> SampleEntry -> PCM`), automatic 64-bit ID collision resolution, audio deduplication, and hardware limit enforcement.
+**עברית** | [English](README.en.md)
 
-## Hardware Limits Enforced
+**הורדת הגרסה האחרונה:** [GitHub Releases (Latest)](https://github.com/e0534131896-eng/korg-set-builder/releases/latest)
 
-- **User PCM RAM:** `96.00 MiB` across at most `99` `PCM/RAM*.PCM` banks
-- **User Sounds / DrumKits:** `256` User Sounds (`USER01.PCG` + `USER02.PCG`) and `128` User DrumKits (`USERDK.PCG`)
-- **Styles / Performances / Pads:** `600` Styles (`FAVORITE01..12.STY` + `USER01..03.STY`), `320` Performances (`BANK01..08.PRF`), `320` Pads (`USER01..10.PAD`)
+כלי שולחני לבדיקה, תכנון ומיזוג של תיקיות `.SET` עבור אורגן **Korg Pa600**, כולל מעקב תלויות מלא (`Style / Performance / Pad -> User Sound / DrumKit -> MultiSample / DrumSample -> SampleEntry -> PCM`), פתרון התנגשויות אוטומטי למזהי 64-bit, דה-דופליקציית אודיו ואכיפת מגבלות החומרה של האורגן.
 
-## Project Structure
+## מגבלות החומרה הנאכפות
 
-- `korg_pa/` — Binary parser (`KORF`, `OC31`/`OC32`), dependency graph, merger, editor, and validator
-- `set_builder/` — PyQt6 multilingual (RTL/LTR) Set Builder desktop application
-- `set_builder_mvp.py` / `Launch_Set_Builder_MVP.bat` — Application entrypoints
-- `tests/` — Engine and UI unit tests (`pytest`)
-- `packaging/` — Windows embeddable Python + Inno Setup build scripts
-- `.github/workflows/build-windows.yml` — Automated CI build for Portable (`.zip`) and Installer (`Setup.exe`)
+- **זיכרון PCM למשתמש:** `96.00 MiB` על פני עד `99` בנקי `PCM/RAM*.PCM`
+- **User Sounds / DrumKits:** עד `256` סאונדים (`USER01.PCG` + `USER02.PCG`) ועד `128` סטים של תופים (`USERDK.PCG`)
+- **מקצבים / Performances / פאדים:** `600` מקצבים (`FAVORITE01..12.STY` + `USER01..03.STY`), `320` ‏Performances (`BANK01..08.PRF`), `320` פאדים (`USER01..10.PAD`)
 
-## Running Locally
+## מבנה הפרויקט
+
+- `korg_pa/` — מפענח בינארי (`KORF`, `OC31`/`OC32`), גרף תלויות, מנוע מיזוג, עורך ומאמת
+- `set_builder/` — אפליקציית שולחן עבודה מבוססת PyQt6 עם תמיכה בריבוי שפות (RTL/LTR)
+- `set_builder_mvp.py` / `Launch_Set_Builder_MVP.bat` — נקודות הפעלה לאפליקציה
+- `tests/` — בדיקות יחידה למנוע ולממשק (`pytest`)
+- `packaging/` — סקריפטי אריזה ל-Windows (Python Embeddable + Inno Setup)
+- `.github/workflows/build-windows.yml` — בנייה אוטומטית ב-CI עבור גרסה ניידת (`.exe` / `.tar.zst`) ומתקין (`Setup.exe`)
+
+## הרצה מקומית
 
 ```powershell
 pip install -r requirements-dev.txt
 python set_builder_mvp.py
 ```
 
-Run the fast test suite:
+הרצת חבילת הבדיקות המהירה:
 
 ```powershell
 pytest -q
 ```
 
-## Windows Packaging (GitHub Actions)
+## אריזה ל-Windows (GitHub Actions)
 
-Every push to `main`/`master` or tag `v*` builds Windows distributions using Python Embeddable + `PyQt6`:
+כל push לענף `main`/`master` או תג `v*` בונה אוטומטית את חבילות ההפצה ל-Windows באמצעות Python Embeddable + `PyQt6`:
 
-- `KorgSetBuilder-Setup.exe` — Inno Setup installer (per-user, no admin required)
-- `KorgSetBuilder-Portable.exe` — Zstandard self-extracting portable executable (7-Zip ZS SFX)
-- `KorgSetBuilder-Portable.tar.zst` — Zstandard-compressed portable archive with `Launch_Korg_Set_Builder.bat`
+- `KorgSetBuilder-Setup.exe` — מתקין Inno Setup (ברמת משתמש, ללא צורך בהרשאות מנהל)
+- `KorgSetBuilder-Portable.exe` — קובץ הרצה נייד עם חילוץ עצמי (7-Zip ZS SFX)
+- `KorgSetBuilder-Portable.tar.zst` — ארכיון נייד דחוס ב-Zstandard עם `Launch_Korg_Set_Builder.bat`
 
-## Adding Languages / Translations
+## הוספת שפות ותרגומים
 
-The app auto-discovers JSON locales in `set_builder/locales/` (currently Hebrew and English, with OS language auto-detection on first launch). See [CONTRIBUTING_LANGUAGES.md](CONTRIBUTING_LANGUAGES.md) for step-by-step instructions on adding a new UI language, Help guide, or Inno Setup installer language.
+האפליקציה מזהה אוטומטית קבצי תרגום (JSON) בתיקייה `set_builder/locales/` (כרגע עברית ואנגלית, כולל זיהוי אוטומטי של שפת המערכת בהפעלה הראשונה). ראו [CONTRIBUTING_LANGUAGES.md](CONTRIBUTING_LANGUAGES.md) להוראות שלב-אחר-שלב להוספת שפה חדשה לממשק, למדריך העזרה או למתקין Inno Setup.

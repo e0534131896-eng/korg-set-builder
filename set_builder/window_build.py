@@ -113,7 +113,13 @@ class WindowBuildMixin:
         QMessageBox.critical(self, tr("dialog.load_set.error_title"), err_msg)
 
     def _on_add_set_clicked(self) -> None:
-        start_dir = DEFAULT_SETS_ROOT if DEFAULT_SETS_ROOT.is_dir() else Path.home()
+        custom = Path(self._settings.default_sets_dir) if self._settings.default_sets_dir else None
+        if custom is not None and custom.is_dir():
+            start_dir = custom
+        elif DEFAULT_SETS_ROOT.is_dir():
+            start_dir = DEFAULT_SETS_ROOT
+        else:
+            start_dir = Path.home()
         dlg = SetBrowserDialog(mode="import", start_dir=start_dir, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             chosen_dirs = dlg.selected_sets()
@@ -484,7 +490,13 @@ class WindowBuildMixin:
         return dict(by_perf_set)
 
     def _on_build_clicked(self) -> None:
-        start_dir = DEFAULT_OUT_SET.parent if DEFAULT_OUT_SET.parent.is_dir() else Path.home()
+        custom = Path(self._settings.default_export_dir) if self._settings.default_export_dir else None
+        if custom is not None and custom.is_dir():
+            start_dir = custom
+        elif DEFAULT_OUT_SET.parent.is_dir():
+            start_dir = DEFAULT_OUT_SET.parent
+        else:
+            start_dir = Path.home()
         dlg = SetBrowserDialog(
             mode="export",
             start_dir=start_dir,

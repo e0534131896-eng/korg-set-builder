@@ -19,6 +19,13 @@ class AppSettings:
     auto_relocate_perfs: bool = False
     auto_relocate_pads: bool = False
     language: str = field(default_factory=detect_system_language)
+    default_sets_dir: str = ""
+    default_export_dir: str = ""
+    enable_autosave: bool = True
+
+
+def _clean_dir_str(value: object) -> str:
+    return str(value).strip() if isinstance(value, str) else ""
 
 
 def load_app_settings(path: Optional[Path] = None) -> AppSettings:
@@ -38,6 +45,9 @@ def load_app_settings(path: Optional[Path] = None) -> AppSettings:
         auto_relocate_perfs=bool(raw.get("auto_relocate_perfs", False)),
         auto_relocate_pads=bool(raw.get("auto_relocate_pads", False)),
         language=lang,
+        default_sets_dir=_clean_dir_str(raw.get("default_sets_dir")),
+        default_export_dir=_clean_dir_str(raw.get("default_export_dir")),
+        enable_autosave=bool(raw.get("enable_autosave", True)),
     )
 
 
@@ -49,6 +59,9 @@ def save_app_settings(settings: AppSettings, path: Optional[Path] = None) -> Non
         "auto_relocate_perfs": bool(settings.auto_relocate_perfs),
         "auto_relocate_pads": bool(settings.auto_relocate_pads),
         "language": str(settings.language or detect_system_language()),
+        "default_sets_dir": _clean_dir_str(settings.default_sets_dir),
+        "default_export_dir": _clean_dir_str(settings.default_export_dir),
+        "enable_autosave": bool(settings.enable_autosave),
     }
     tmp = target.with_suffix(target.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
