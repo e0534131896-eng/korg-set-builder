@@ -173,14 +173,46 @@ if ($SevenZipExe) {
         throw "No Zstd-enabled installer SFX module (7zS.sfx / 7zSD.sfx) available; cannot build Portable EXE."
     }
 
-    Write-Host "Building Portable SFX EXE using $SfxModule ..."
+    # Patch icon and version metadata on a copy of the SFX stub BEFORE appending the archive.
+    $AppIconPath = Join-Path $RepoRoot "set_builder\assets\app_icon.ico"
+    $PatchedSfx = Join-Path $DistRoot "sfx_patched.sfx"
+    Copy-Item -Path $SfxModule -Destination $PatchedSfx -Force
+    if (Test-Path $AppIconPath) {
+        $RceditUrl = "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe"
+        $RceditSha256 = "3E7801DB1A5EDBEC91B49A24A094AAD776CB4515488EA5A4CA2289C400EADE2A"
+        $RceditExe = Join-Path $DistRoot "rcedit-x64.exe"
+        if (-not (Test-Path $RceditExe)) {
+            Write-Host "Downloading rcedit-x64.exe from $RceditUrl ..."
+            Invoke-WebRequest -Uri $RceditUrl -OutFile $RceditExe
+        }
+        $rceditHash = (Get-FileHash -Path $RceditExe -Algorithm SHA256).Hash
+        if ($rceditHash -ne $RceditSha256) {
+            throw "SHA256 mismatch for $RceditExe (expected $RceditSha256, got $rceditHash)"
+        }
+        $rcArgs = @(
+            $PatchedSfx,
+            "--set-icon", $AppIconPath,
+            "--set-version-string", "ProductName", "Korg Pa600 Set Builder",
+            "--set-version-string", "FileDescription", "Korg Pa600 Set Builder (Portable)"
+        )
+        if ($AppVersion -match '^\d+(\.\d+){1,3}$') {
+            $rcArgs += @("--set-file-version", $AppVersion, "--set-product-version", $AppVersion)
+        }
+        Write-Host "Embedding app icon into SFX stub ($PatchedSfx)..."
+        & $RceditExe @rcArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "rcedit failed with exit code $LASTEXITCODE"
+        }
+    }
+
+    Write-Host "Building Portable SFX EXE using $PatchedSfx ..."
     $SfxConfig = Join-Path $DistRoot "sfx_config.txt"
     $SfxConfigText = ";!@Install@!UTF-8!`r`nTitle=`"Korg Set Builder`"`r`nRunProgram=`"python\\pythonw.exe set_builder_mvp.py`"`r`n;!@InstallEnd@!`r`n"
     [System.IO.File]::WriteAllText($SfxConfig, $SfxConfigText, [System.Text.UTF8Encoding]::new($false))
 
     $outStream = [System.IO.File]::Create($PortableExe)
     try {
-        foreach ($part in @($SfxModule, $SfxConfig, $Portable7z)) {
+        foreach ($part in @($PatchedSfx, $SfxConfig, $Portable7z)) {
             $inStream = [System.IO.File]::OpenRead($part)
             try { $inStream.CopyTo($outStream) } finally { $inStream.Dispose() }
         }
@@ -188,6 +220,7 @@ if ($SevenZipExe) {
         $outStream.Dispose()
     }
 
+    if (Test-Path $PatchedSfx) { Remove-Item -Force $PatchedSfx }
     if (Test-Path $SfxConfig) { Remove-Item -Force $SfxConfig }
     if (-not (Test-Path $PortableExe)) {
         throw "Failed to assemble $PortableExe"

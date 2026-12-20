@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .i18n import qt_direction, tr
 from .models import PERF_BANKS
 from .theme import STUDIO_QSS, rtl_text
 
@@ -290,8 +291,8 @@ class PerfPickerDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"בחר Performance עבור {sts_section}")
-        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.setWindowTitle(tr("perf_picker.title", sec=sts_section))
+        self.setLayoutDirection(qt_direction())
         self.setStyleSheet(STUDIO_QSS)
         self.resize(840, 610)
 
@@ -309,9 +310,9 @@ class PerfPickerDialog(QDialog):
 
         search_row = QHBoxLayout()
         search_row.setSpacing(8)
-        search_row.addWidget(QLabel("חיפוש מהיר:"))
+        search_row.addWidget(QLabel(tr("perf_picker.search_label")))
         self._search_edit = QLineEdit()
-        self._search_edit.setPlaceholderText(rtl_text("הקלד שם Performance לסינון וקפיצה למיקום..."))
+        self._search_edit.setPlaceholderText(rtl_text(tr("perf_picker.search_placeholder")))
         self._search_edit.textChanged.connect(self._on_search_changed)
         search_row.addWidget(self._search_edit, stretch=1)
         lay.addLayout(search_row)
@@ -356,15 +357,15 @@ class PerfPickerDialog(QDialog):
                     break
 
         btn_row = QHBoxLayout()
-        btn_pick = QPushButton(f"בחר ל-{sts_section}")
+        btn_pick = QPushButton(tr("perf_picker.btn_pick", sec=sts_section))
         btn_pick.setObjectName("primaryBuildBtn")
         btn_pick.clicked.connect(self._accept_selected)
 
-        btn_default = QPushButton("חזור לברירת מחדל של המקצב")
+        btn_default = QPushButton(tr("perf_picker.btn_default"))
         btn_default.setObjectName("dangerBtn")
         btn_default.clicked.connect(self._revert_default)
 
-        btn_cancel = QPushButton("ביטול")
+        btn_cancel = QPushButton(tr("common.cancel"))
         btn_cancel.clicked.connect(self.reject)
 
         btn_row.addWidget(btn_pick)

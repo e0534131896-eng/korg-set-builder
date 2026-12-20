@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .models import STS_SECTIONS
+from .i18n import qt_direction, tr
 from .theme import rtl_text
 
 
@@ -77,8 +78,9 @@ def _populate_target_combos(
         bank_full = has_occupancy and n_pages > 0 and all(
             (bf_u, s) in occupied_slots for s in range(n_pages * 8)
         )
-        cb_bank.addItem(f"{lbl} (מלא)" if bank_full else lbl, bf_u)
-        _set_combo_item_state(cb_bank, i, f"{lbl} (מלא)" if bank_full else lbl, not bank_full)
+        bank_lbl = tr("props.tag_full", label=lbl) if bank_full else lbl
+        cb_bank.addItem(bank_lbl, bf_u)
+        _set_combo_item_state(cb_bank, i, bank_lbl, not bank_full)
     cb_bank.blockSignals(False)
 
     cb_page.blockSignals(True)
@@ -107,12 +109,22 @@ def _refresh_target_page_and_pos_combos(
         page_full = has_occupancy and all(
             (bank_file, p_idx * 8 + pos) in occupied_slots for pos in range(8)
         )
-        _set_combo_item_state(cb_page, p_idx, f"P{p_idx + 1} (מלא)" if page_full else f"P{p_idx + 1}", not page_full)
+        _set_combo_item_state(
+            cb_page,
+            p_idx,
+            tr("props.tag_full", label=f"P{p_idx + 1}") if page_full else f"P{p_idx + 1}",
+            not page_full,
+        )
 
     p_idx = max(0, cb_page.currentIndex())
     for pos in range(8):
         occ = has_occupancy and (bank_file, p_idx * 8 + pos) in occupied_slots
-        _set_combo_item_state(cb_pos, pos, f"{pos + 1} (תפוס)" if occ else str(pos + 1), not occ)
+        _set_combo_item_state(
+            cb_pos,
+            pos,
+            tr("props.tag_occupied", label=str(pos + 1)) if occ else str(pos + 1),
+            not occ,
+        )
 
 
 class _MoveTargetDialog(QDialog):
@@ -128,8 +140,8 @@ class _MoveTargetDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("העבר פריט למיקום יעד")
-        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.setWindowTitle(tr("props.move_title"))
+        self.setLayoutDirection(qt_direction())
         self.setMinimumWidth(300)
         self._n_pages = n_pages
         self._occupied = occupied_slots
@@ -155,11 +167,11 @@ class _MoveTargetDialog(QDialog):
         self._cb_bank.currentIndexChanged.connect(self._on_bank_or_page_changed)
         self._cb_page.currentIndexChanged.connect(self._on_bank_or_page_changed)
 
-        grid.addWidget(QLabel("בנק יעד:"), 0, 0)
+        grid.addWidget(QLabel(tr("props.dst_bank")), 0, 0)
         grid.addWidget(self._cb_bank, 0, 1)
-        grid.addWidget(QLabel("עמוד יעד:"), 1, 0)
+        grid.addWidget(QLabel(tr("props.dst_page")), 1, 0)
         grid.addWidget(self._cb_page, 1, 1)
-        grid.addWidget(QLabel("מיקום:"), 2, 0)
+        grid.addWidget(QLabel(tr("props.dst_pos")), 2, 0)
         grid.addWidget(self._cb_pos, 2, 1)
         grid.setColumnStretch(1, 1)
         lay.addLayout(grid)
@@ -192,10 +204,19 @@ class PropertiesTargetMixin:
                 bank_full = occ_cnt >= total_slots
                 bank_busy = occ_cnt > 0
                 if self._active_focus == "bank":
-                    txt = f"{lbl} (מלא)" if bank_full else (f"{lbl} (תפוס)" if bank_busy else lbl)
+                    txt = (
+                        tr("props.tag_full", label=lbl)
+                        if bank_full
+                        else (tr("props.tag_occupied", label=lbl) if bank_busy else lbl)
+                    )
                     _set_combo_item_state(self._cb_dst_bank, i, txt, not bank_busy)
                 else:
-                    _set_combo_item_state(self._cb_dst_bank, i, f"{lbl} (מלא)" if bank_full else lbl, not bank_full)
+                    _set_combo_item_state(
+                        self._cb_dst_bank,
+                        i,
+                        tr("props.tag_full", label=lbl) if bank_full else lbl,
+                        not bank_full,
+                    )
 
         _refresh_target_page_and_pos_combos(
             self._cb_dst_bank,
@@ -216,10 +237,10 @@ class PropertiesTargetMixin:
 
         has_items = True
         has_collision = False
-        normal_text = rtl_text("+ הוסף לסט הסופי")
+        normal_text = rtl_text(tr("props.add_to_final"))
 
         if self._active_focus == "bank":
-            normal_text = rtl_text("+ העתק בנק שלם ליעד")
+            normal_text = rtl_text(tr("props.add_whole_bank"))
             bank_items = [
                 (sl, e)
                 for (bf, sl), lst in self._cur_slots_map.items()
@@ -239,7 +260,7 @@ class PropertiesTargetMixin:
                     for sl, e in bank_items
                 )
         elif self._active_focus == "page":
-            normal_text = rtl_text("+ העתק עמוד שלם ליעד")
+            normal_text = rtl_text(tr("props.add_whole_page"))
             base_slot = self._cur_page * 8
             page_items = [
                 (i, e)
@@ -260,7 +281,7 @@ class PropertiesTargetMixin:
                 )
         elif self._active_focus == "item" and len(self._cur_entries) == 1:
             info = self._cur_entries[0]
-            normal_text = "עדכן מיקום יעד" if info.is_selected else rtl_text("+ הוסף לסט הסופי")
+            normal_text = tr("props.update_target_loc") if info.is_selected else rtl_text(tr("props.add_to_final"))
             dst_slot = dst_page * 8 + dst_pos
             if self._has_occupancy:
                 same_slot = (
@@ -273,8 +294,8 @@ class PropertiesTargetMixin:
 
         if has_collision:
             self._src_add_btn.setEnabled(False)
-            self._src_add_btn.setText("חסום — קיימת התנגשות ביעד")
-            self._src_add_btn.setToolTip("המיקום שנבחר ביעד כבר תפוס. בחר יעד פנוי כדי להעתיק.")
+            self._src_add_btn.setText(tr("props.blocked_collision"))
+            self._src_add_btn.setToolTip(tr("props.blocked_collision_tip"))
         else:
             self._src_add_btn.setEnabled(has_items)
             self._src_add_btn.setText(normal_text)

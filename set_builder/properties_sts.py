@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .i18n import tr
 from .models import STS_SECTIONS
 from .perf_picker_dialog import PerfChoice, PerfPickerDialog
 from .properties_widgets import PreviewSlotInfo
@@ -47,7 +48,7 @@ class StsEditCard(QFrame):
         bm_lay = QVBoxLayout(self._batch_mask_widget)
         bm_lay.setContentsMargins(0, 0, 0, 0)
         bm_lay.setSpacing(5)
-        bm_hdr = QLabel(rtl_text("הפעלה / כיבוי STS גורף:"))
+        bm_hdr = QLabel(rtl_text(tr("sts.batch_header")))
         bm_hdr.setStyleSheet("font-weight: 700; font-size: 11px; color: #9CA3AF; border: none;")
         bm_lay.addWidget(bm_hdr)
 
@@ -71,7 +72,7 @@ class StsEditCard(QFrame):
         pills_row.addWidget(self._pills_host, stretch=1)
         bm_lay.addLayout(pills_row)
 
-        self._btn_apply_batch_mask = QPushButton(rtl_text("החל מצב STS"))
+        self._btn_apply_batch_mask = QPushButton(rtl_text(tr("sts.apply_mask")))
         self._btn_apply_batch_mask.setObjectName("accentBtn")
         self._btn_apply_batch_mask.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_apply_batch_mask.clicked.connect(self._on_apply_batch_mask)
@@ -90,7 +91,7 @@ class StsEditCard(QFrame):
         ov_lay = QVBoxLayout(self._ov_widget)
         ov_lay.setContentsMargins(0, 0, 0, 0)
         ov_lay.setSpacing(4)
-        self._ov_hdr = QLabel(rtl_text("החלף STS מתוך Performance:"))
+        self._ov_hdr = QLabel(rtl_text(tr("sts.override_header")))
         self._ov_hdr.setStyleSheet("font-weight: 700; font-size: 11px; color: #9CA3AF; border: none;")
         ov_lay.addWidget(self._ov_hdr)
         ov_row = QHBoxLayout()
@@ -100,13 +101,13 @@ class StsEditCard(QFrame):
         self._cb_sts_slot.addItems(list(STS_SECTIONS))
         self._cb_sts_slot.setFixedWidth(68)
         self._cb_sts_slot.currentIndexChanged.connect(self._refresh_override_status)
-        self._btn_pick_perf = QPushButton(rtl_text("בחר ממסך Performances..."))
+        self._btn_pick_perf = QPushButton(rtl_text(tr("sts.pick_perf")))
         self._btn_pick_perf.setObjectName("accentBtn")
         self._btn_pick_perf.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_pick_perf.clicked.connect(self._on_open_perf_picker)
-        self._btn_sts_reset = QPushButton("איפוס")
+        self._btn_sts_reset = QPushButton(tr("common.reset"))
         self._btn_sts_reset.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._btn_sts_reset.setToolTip("החזר STS לברירת המחדל של המקצב")
+        self._btn_sts_reset.setToolTip(tr("sts.reset_tooltip"))
         self._btn_sts_reset.clicked.connect(self._on_override_reset)
         ov_row.addWidget(self._cb_sts_slot)
         ov_row.addWidget(self._btn_pick_perf, stretch=1)
@@ -143,9 +144,9 @@ class StsEditCard(QFrame):
         self.setVisible(can_edit)
         if not can_edit:
             return False
-        self._ov_hdr.setText(rtl_text("החלף STS מתוך Performance:"))
-        self._btn_pick_perf.setText(rtl_text("בחר ממסך Performances..."))
-        self._btn_sts_reset.setText("איפוס")
+        self._ov_hdr.setText(rtl_text(tr("sts.override_header")))
+        self._btn_pick_perf.setText(rtl_text(tr("sts.pick_perf")))
+        self._btn_sts_reset.setText(tr("common.reset"))
         self._refresh_override_status()
         return True
 
@@ -169,10 +170,12 @@ class StsEditCard(QFrame):
         for sec, btn in zip(STS_SECTIONS, self._batch_sts_pills):
             all_on = all(sec in e.sts_mask for e in self._batch_entries)
             btn.setChecked(all_on)
-        self._btn_apply_batch_mask.setText(rtl_text(f"החל STS על {scope_label} ({len(self._batch_entries)})"))
-        self._ov_hdr.setText(rtl_text(f"החלף STS מתוך Performance ({scope_label}):"))
-        self._btn_pick_perf.setText(rtl_text("בחר והחל על הכל..."))
-        self._btn_sts_reset.setText("איפוס הכל")
+        self._btn_apply_batch_mask.setText(
+            rtl_text(tr("sts.apply_mask_scope", scope=scope_label, count=len(self._batch_entries)))
+        )
+        self._ov_hdr.setText(rtl_text(tr("sts.override_header_scope", scope=scope_label)))
+        self._btn_pick_perf.setText(rtl_text(tr("sts.pick_apply_all")))
+        self._btn_sts_reset.setText(tr("sts.reset_all"))
         self._refresh_override_status()
         return True
 
@@ -186,19 +189,19 @@ class StsEditCard(QFrame):
             self._btn_pick_perf.setEnabled(has_v1 and bool(self._perf_tabs_data))
             self._btn_sts_reset.setEnabled(ov_cnt > 0)
             if not has_v1:
-                self._status_lbl.setText("אין מקצבי PerfV1.0 תואמים להחלפת Performance בבחירה זו.")
+                self._status_lbl.setText(tr("sts.no_v1_in_selection"))
                 self._status_lbl.setStyleSheet("font-size: 11px; color: #9CA3AF; border: none;")
             elif not self._perf_tabs_data:
-                self._status_lbl.setText("אין Performances זמינים לבחירה כרגע.")
+                self._status_lbl.setText(tr("sts.no_perfs_available"))
                 self._status_lbl.setStyleSheet("font-size: 11px; color: #9CA3AF; border: none;")
             elif ov_cnt > 0:
                 self._status_lbl.setText(
-                    f"{sec}: מוחלף ב-{ov_cnt}/{len(v1_entries)} מקצבי PerfV1.0."
+                    tr("sts.batch_overridden", sec=sec, ov=ov_cnt, total=len(v1_entries))
                 )
                 self._status_lbl.setStyleSheet("font-size: 11px; color: #F59E0B; border: none; font-weight: 600;")
             else:
                 self._status_lbl.setText(
-                    f"{len(v1_entries)}/{len(self._batch_entries)} מקצבים תואמי PerfV1.0 זמינים להחלפה."
+                    tr("sts.batch_eligible", v1=len(v1_entries), total=len(self._batch_entries))
                 )
                 self._status_lbl.setStyleSheet("font-size: 11px; color: #9CA3AF; border: none;")
             return
@@ -210,9 +213,9 @@ class StsEditCard(QFrame):
         self._cb_sts_slot.setEnabled(is_v1)
         self._btn_pick_perf.setEnabled(is_v1 and bool(self._perf_tabs_data))
         if not is_v1:
-            self._btn_pick_perf.setToolTip("החלפת STS זמינה רק במקצבי PerfV1.0 (Pa600)")
+            self._btn_pick_perf.setToolTip(tr("sts.only_v1_tooltip"))
             self._btn_sts_reset.setEnabled(False)
-            self._status_lbl.setText("זמין רק עבור מקצבי PerfV1.0 (Pa600).")
+            self._status_lbl.setText(tr("sts.only_v1_status"))
             self._status_lbl.setStyleSheet("font-size: 11px; color: #9CA3AF; border: none;")
             return
         self._btn_pick_perf.setToolTip("")
@@ -220,14 +223,16 @@ class StsEditCard(QFrame):
         self._btn_sts_reset.setEnabled(ov is not None)
         if ov is not None:
             ov_set, ov_bank, ov_slot = ov
-            self._status_lbl.setText(f"{sec} מותאם אישית: {ov_set} • {ov_bank} #{ov_slot + 1}")
+            self._status_lbl.setText(
+                tr("sts.custom_status", sec=sec, set=ov_set, bank=ov_bank, slot=ov_slot + 1)
+            )
             self._status_lbl.setStyleSheet("font-size: 11px; color: #F59E0B; border: none; font-weight: 600;")
         elif not self._perf_tabs_data:
-            self._status_lbl.setText("אין Performances זמינים לבחירה כרגע.")
+            self._status_lbl.setText(tr("sts.no_perfs_available"))
             self._status_lbl.setStyleSheet("font-size: 11px; color: #9CA3AF; border: none;")
         else:
             cur_name = info.sts_names.get(sec, "---") or "---"
-            self._status_lbl.setText(f"ברירת מחדל ({sec}): {cur_name}")
+            self._status_lbl.setText(tr("sts.default_status", sec=sec, name=cur_name))
             self._status_lbl.setStyleSheet("font-size: 11px; color: #9CA3AF; border: none;")
 
     def _on_apply_batch_mask(self) -> None:

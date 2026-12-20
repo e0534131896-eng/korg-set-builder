@@ -12,6 +12,7 @@ from korg_pa.merger import PAD_BANK_IDS, PERF_BANK_IDS
 from korg_pa.pcm import PA600_MAX_PCM_BYTES
 
 from .clipboard_ops import SelectionKey
+from .i18n import tr
 from .models import STS_SECTIONS, BuilderItem, SelectedEntry
 from .organ_preview import KindSlotsMap, PreviewSlotInfo
 from .perf_picker_dialog import PerfChoice
@@ -45,7 +46,7 @@ class WindowStatsMixin:
                         dst_sl,
                     )
                 )
-        tabs_data.append(("הסט הסופי", final_perfs))
+        tabs_data.append((tr("common.final_set"), final_perfs))
         for sn, kinds in self._source_items.items():
             sn_perfs = [
                 (sn, it.bank_file.upper(), it.slot_index, it.name)
@@ -68,11 +69,11 @@ class WindowStatsMixin:
                 sd = item.section_deps.get(sec)
                 if sd and sd.sound_names:
                     parts.append(f"<b>{sec}:</b> {', '.join(sd.sound_names[:4])}")
-            return "<br>".join(parts) if parts else "Factory / ROM בלבד"
+            return "<br>".join(parts) if parts else tr("common.factory_rom_only")
         n_snd, n_dk = len(item.sound_keys), len(item.dk_keys)
         if n_snd or n_dk:
             return f"User Sounds: {n_snd} | DrumKits: {n_dk}"
-        return "Factory / ROM בלבד"
+        return tr("common.factory_rom_only")
 
     def _resolve_final_slots(
         self,
@@ -144,16 +145,19 @@ class WindowStatsMixin:
         self._apply_ram_bar_style(color)
 
         self._stats_lbl.setText(
-            f"מקצבים: {selected_counts['style']} | "
-            f"\u2066Perf: {selected_counts['perf']}\u2069 | "
-            f"פאדים: {selected_counts['pad']} | "
-            f"\u2066Sounds: {len(sounds)}/256\u2069 | "
+            tr(
+                "status.summary_bar",
+                styles=selected_counts["style"],
+                perfs=selected_counts["perf"],
+                pads=selected_counts["pad"],
+            )
+            + f"\u2066Sounds: {len(sounds)}/256\u2069 | "
             f"\u2066DrumKits: {len(dks)}/128\u2069"
         )
 
         blocking_conflicts = len(conflicts)
         if blocking_conflicts:
-            self._collision_btn.setText(f"התנגשויות יעד: {blocking_conflicts} פריטים ▾")
+            self._collision_btn.setText(tr("status.collisions_btn", count=blocking_conflicts))
             self._collision_btn.setStyleSheet(
                 "color: #F87171; font-size: 11px; font-weight: 700; border: none; padding: 0 4px;"
             )
@@ -177,7 +181,7 @@ class WindowStatsMixin:
             self._collision_btn.setMenu(c_menu)
         else:
             self._collision_btn.setMenu(None)
-            self._collision_btn.setText("ללא התנגשויות חוסמות")
+            self._collision_btn.setText(tr("status.no_collisions"))
             self._collision_btn.setStyleSheet(
                 "color: #34D399; font-size: 11px; font-weight: 700; border: none; padding: 0 4px;"
             )

@@ -24,21 +24,22 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ..i18n import is_rtl, ltr_token, qt_direction, tr
 from ..theme import STUDIO_QSS
 from ..version import get_app_version
-from .catalog import HELP_TOPICS, find_topic, render_topic_html, search_topics
+from .catalog import find_topic, get_help_topics, render_topic_html, search_topics
 
 
 class HelpDialog(QDialog):
-    """RTL dark-themed offline Help viewer with TOC tree, live search, and history."""
+    """Dark-themed offline Help viewer with TOC tree, live search, and history."""
 
     def __init__(self, parent: Optional[QWidget] = None, initial_topic: str = "welcome") -> None:
         super().__init__(parent)
-        self.setWindowTitle("עזרה ומדריך למשתמש — \u2066Korg Pa600 Set Builder\u2069")
+        self.setWindowTitle(tr("help.window_title", app=ltr_token("Korg Pa600 Set Builder")))
         icon_path = Path(__file__).resolve().parent.parent / "assets" / "app_icon.ico"
         if icon_path.is_file():
             self.setWindowIcon(QIcon(str(icon_path)))
-        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.setLayoutDirection(qt_direction())
         self.setStyleSheet(STUDIO_QSS)
         self.resize(1040, 680)
 
@@ -48,7 +49,7 @@ class HelpDialog(QDialog):
         self._item_by_id: Dict[str, QTreeWidgetItem] = {}
 
         self._build_ui()
-        self._populate_tree(HELP_TOPICS)
+        self._populate_tree(get_help_topics())
         self.show_topic(initial_topic if find_topic(initial_topic) else "welcome")
 
         esc_sc = QShortcut(QKeySequence("Esc"), self)
@@ -63,24 +64,28 @@ class HelpDialog(QDialog):
         # Toolbar
         toolbar = QHBoxLayout()
         toolbar.setSpacing(6)
-        self._btn_home = QPushButton("דף הבית")
+        self._btn_home = QPushButton(tr("help.home"))
         self._btn_home.setIcon(st.standardIcon(QStyle.StandardPixmap.SP_DirHomeIcon))
         self._btn_home.clicked.connect(lambda: self.show_topic("welcome"))
 
-        self._btn_back = QPushButton("אחורה")
-        self._btn_back.setIcon(st.standardIcon(QStyle.StandardPixmap.SP_ArrowRight))
+        self._btn_back = QPushButton(tr("help.back"))
+        self._btn_back.setIcon(
+            st.standardIcon(QStyle.StandardPixmap.SP_ArrowRight if is_rtl() else QStyle.StandardPixmap.SP_ArrowLeft)
+        )
         self._btn_back.clicked.connect(self._go_back)
 
-        self._btn_forward = QPushButton("קדימה")
-        self._btn_forward.setIcon(st.standardIcon(QStyle.StandardPixmap.SP_ArrowLeft))
+        self._btn_forward = QPushButton(tr("help.forward"))
+        self._btn_forward.setIcon(
+            st.standardIcon(QStyle.StandardPixmap.SP_ArrowLeft if is_rtl() else QStyle.StandardPixmap.SP_ArrowRight)
+        )
         self._btn_forward.clicked.connect(self._go_forward)
 
-        self._btn_open_browser = QPushButton("פתח בדפדפן")
-        self._btn_open_browser.setToolTip("פתח את הנושא הנוכחי בדפדפן חיצוני (למשל להדפסה)")
+        self._btn_open_browser = QPushButton(tr("help.open_browser"))
+        self._btn_open_browser.setToolTip(tr("help.open_browser_tooltip"))
         self._btn_open_browser.clicked.connect(self._open_in_browser)
 
         self._search_edit = QLineEdit()
-        self._search_edit.setPlaceholderText("חפש במדריך העזרה...")
+        self._search_edit.setPlaceholderText(tr("help.search_placeholder"))
         self._search_edit.setClearButtonEnabled(True)
         self._search_edit.setMinimumWidth(220)
         self._search_edit.textChanged.connect(self._on_search_changed)
@@ -102,7 +107,7 @@ class HelpDialog(QDialog):
         splitter.setHandleWidth(2)
         splitter.setStyleSheet("QSplitter::handle { background-color: #3A3F47; }")
         self._tree = QTreeWidget()
-        self._tree.setHeaderLabel("תוכן עניינים")
+        self._tree.setHeaderLabel(tr("help.toc_header"))
         self._tree.setMinimumWidth(230)
         self._tree.setStyleSheet(
             "QTreeWidget { background-color: #1E2126; border: 1px solid #3A3F47; border-radius: 4px; }"
@@ -113,10 +118,13 @@ class HelpDialog(QDialog):
         self._tree.itemClicked.connect(self._on_tree_item_clicked)
 
         self._browser = QTextBrowser()
-        self._browser.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self._browser.setLayoutDirection(qt_direction())
         text_opt = QTextOption()
-        text_opt.setTextDirection(Qt.LayoutDirection.RightToLeft)
-        text_opt.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+        text_opt.setTextDirection(qt_direction())
+        text_opt.setAlignment(
+            (Qt.AlignmentFlag.AlignRight if is_rtl() else Qt.AlignmentFlag.AlignLeft)
+            | Qt.AlignmentFlag.AlignAbsolute
+        )
         self._browser.document().setDefaultTextOption(text_opt)
         self._browser.setOpenExternalLinks(False)
         self._browser.setOpenLinks(False)
@@ -144,7 +152,7 @@ class HelpDialog(QDialog):
         # Footer close button
         footer = QHBoxLayout()
         footer.addStretch()
-        btn_close = QPushButton("סגור")
+        btn_close = QPushButton(tr("common.close"))
         btn_close.clicked.connect(self.close)
         footer.addWidget(btn_close)
         root.addLayout(footer)
@@ -182,10 +190,13 @@ class HelpDialog(QDialog):
         self._current_topic_id = topic_id
         self._browser.setHtml(render_topic_html(topic, standalone=False))
         self._browser.document().setDocumentMargin(16)
-        # Re-apply RTL default text option after setHtml resets the document options
+        # Re-apply default text option after setHtml resets the document options
         text_opt = QTextOption()
-        text_opt.setTextDirection(Qt.LayoutDirection.RightToLeft)
-        text_opt.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+        text_opt.setTextDirection(qt_direction())
+        text_opt.setAlignment(
+            (Qt.AlignmentFlag.AlignRight if is_rtl() else Qt.AlignmentFlag.AlignLeft)
+            | Qt.AlignmentFlag.AlignAbsolute
+        )
         self._browser.document().setDefaultTextOption(text_opt)
 
         if push_history:
@@ -231,7 +242,7 @@ class HelpDialog(QDialog):
         matches = search_topics(text)
         self._populate_tree(matches)
         if text.strip():
-            self._result_lbl.setText(f"{len(matches)} תוצאות")
+            self._result_lbl.setText(tr("help.search_results", count=len(matches)))
             if matches:
                 self.show_topic(str(matches[0]["id"]))
         else:
@@ -252,11 +263,11 @@ class AboutDialog(QDialog):
 
     def __init__(self, parent: Optional[QWidget] = None, on_open_help=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("אודות — \u2066Korg Pa600 Set Builder\u2069")
+        self.setWindowTitle(tr("help.about_title", app=ltr_token("Korg Pa600 Set Builder")))
         icon_path = Path(__file__).resolve().parent.parent / "assets" / "app_icon.ico"
         if icon_path.is_file():
             self.setWindowIcon(QIcon(str(icon_path)))
-        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.setLayoutDirection(qt_direction())
         self.setStyleSheet(STUDIO_QSS)
         self.setFixedWidth(460)
 
@@ -269,30 +280,26 @@ class AboutDialog(QDialog):
         title.setStyleSheet("font-size: 19px; font-weight: 700; color: #FFFFFF;")
         lay.addWidget(title)
 
-        ver_lbl = QLabel(f"גרסה: {ver}")
+        ver_lbl = QLabel(tr("help.about_version", ver=ver))
         ver_lbl.setStyleSheet("font-size: 13px; color: #38BDF8; font-weight: 600;")
         lay.addWidget(ver_lbl)
 
-        desc = QLabel(
-            "כלי שולחני לבדיקה, עריכה, תכנון ומיזוג של תיקיות .SET עבור Korg Pa600.\n"
-            "כולל מעקב תלויות מלא, מניעת התנגשויות, דה-דופליקציית PCM,\n"
-            "ואכיפה של מגבלות החומרה (96 MiB RAM, 256 Sounds, 128 DrumKits)."
-        )
+        desc = QLabel(tr("help.about_desc"))
         desc.setWordWrap(True)
         desc.setStyleSheet("color: #D1D5DB; font-size: 12px;")
         lay.addWidget(desc)
 
-        note = QLabel("מומלץ תמיד לגבות את האורגן ל-USB לפני טעינת סט חדש.")
+        note = QLabel(tr("help.about_note"))
         note.setStyleSheet("color: #F59E0B; font-size: 11px;")
         lay.addWidget(note)
 
         btns = QHBoxLayout()
         if on_open_help is not None:
-            btn_help = QPushButton("פתח מדריך עזרה")
+            btn_help = QPushButton(tr("help.open_guide"))
             btn_help.clicked.connect(lambda: (self.close(), on_open_help("welcome")))
             btns.addWidget(btn_help)
         btns.addStretch()
-        btn_ok = QPushButton("סגור")
+        btn_ok = QPushButton(tr("common.close"))
         btn_ok.setObjectName("accentBtn")
         btn_ok.clicked.connect(self.close)
         btns.addWidget(btn_ok)

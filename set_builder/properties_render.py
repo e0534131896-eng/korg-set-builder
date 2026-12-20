@@ -1,37 +1,52 @@
-"""RTL HTML rendering and RAM stat calculation helpers for PropertiesPanel."""
+"""Direction-aware HTML rendering and RAM stat calculation helpers for PropertiesPanel."""
 
 from __future__ import annotations
 
 import html
 from typing import Dict, List, Sequence, Tuple
 
+from .i18n import is_rtl, tr
 from .properties_widgets import PreviewSlotInfo
 
 
 def ltr(val: object) -> str:
-    return f"<span dir='ltr'>\u2066{html.escape(str(val))}\u2069</span>"
+    escaped = html.escape(str(val))
+    return f"<span dir='ltr'>\u2066{escaped}\u2069</span>" if is_rtl() else f"<span dir='ltr'>{escaped}</span>"
 
 
 def rtl_doc(body_html: str) -> str:
-    return f"<div dir='rtl' style='text-align:right; color:#E5E7EB; line-height:1.45;'>{body_html}</div>"
+    if is_rtl():
+        return f"<div dir='rtl' style='text-align:right; color:#E5E7EB; line-height:1.45;'>{body_html}</div>"
+    return f"<div dir='ltr' style='text-align:left; color:#E5E7EB; line-height:1.45;'>{body_html}</div>"
 
 
 def kv_rows(rows: Sequence[Tuple[str, str]]) -> str:
-    # Qt QTextDocument does not mirror table columns reliably in dir='rtl',
-    # so place value left and Hebrew label right in an explicit LTR table.
-    trs = "".join(
-        f"<tr>"
-        f"<td align='left' dir='ltr' style='color:#E5E7EB; padding:3px 0; vertical-align:top;'>{v}</td>"
-        f"<td width='12'></td>"
-        f"<td align='right' dir='rtl' style='color:#9CA3AF; font-weight:700; padding:3px 0; white-space:nowrap; vertical-align:top;'>{k}:</td>"
-        f"</tr>"
-        for k, v in rows
-    )
+    if is_rtl():
+        # Qt QTextDocument does not mirror table columns reliably in dir='rtl',
+        # so place value left and Hebrew label right in an explicit LTR table.
+        trs = "".join(
+            f"<tr>"
+            f"<td align='left' dir='ltr' style='color:#E5E7EB; padding:3px 0; vertical-align:top;'>{v}</td>"
+            f"<td width='12'></td>"
+            f"<td align='right' dir='rtl' style='color:#9CA3AF; font-weight:700; padding:3px 0; white-space:nowrap; vertical-align:top;'>{k}:</td>"
+            f"</tr>"
+            for k, v in rows
+        )
+    else:
+        trs = "".join(
+            f"<tr>"
+            f"<td align='left' dir='ltr' style='color:#9CA3AF; font-weight:700; padding:3px 0; white-space:nowrap; vertical-align:top;'>{k}:</td>"
+            f"<td width='12'></td>"
+            f"<td align='left' dir='ltr' style='color:#E5E7EB; padding:3px 0; vertical-align:top;'>{v}</td>"
+            f"</tr>"
+            for k, v in rows
+        )
     return f"<table dir='ltr' width='100%' cellspacing='0' cellpadding='2' style='border-collapse:collapse;'>{trs}</table>"
 
 
 def slot_list_table(entries_by_pos: Sequence[Sequence[PreviewSlotInfo]], include_selected_mark: bool = False) -> str:
-    """Render an aligned 3-column RTL slot list (slot badge on right, item name, source tag on left)."""
+    """Render an aligned 3-column slot list mirroring column order for RTL vs LTR."""
+    rtl = is_rtl()
     rows: List[str] = []
     for i, entries in enumerate(entries_by_pos):
         num_bg = "#374151" if entries else "#272B33"
@@ -42,31 +57,56 @@ def slot_list_table(entries_by_pos: Sequence[Sequence[PreviewSlotInfo]], include
             f"padding:1px 5px;'>{i + 1:02d}</span></td>"
         )
         if not entries:
-            rows.append(
-                f"<tr>"
-                f"<td align='left' style='padding:3px 0;'></td>"
-                f"<td align='right' dir='rtl' style='color:#6B7280; padding:3px 6px; font-size:12px;'>ריק</td>"
-                f"{badge}</tr>"
-            )
+            empty_lbl = tr("common.empty")
+            if rtl:
+                rows.append(
+                    f"<tr>"
+                    f"<td align='left' style='padding:3px 0;'></td>"
+                    f"<td align='right' dir='rtl' style='color:#6B7280; padding:3px 6px; font-size:12px;'>{empty_lbl}</td>"
+                    f"{badge}</tr>"
+                )
+            else:
+                rows.append(
+                    f"<tr>{badge}"
+                    f"<td align='left' dir='ltr' style='color:#6B7280; padding:3px 6px; font-size:12px;'>{empty_lbl}</td>"
+                    f"<td align='right' style='padding:3px 0;'></td></tr>"
+                )
         elif len(entries) == 1:
             e = entries[0]
             name_color = "#34D399" if (include_selected_mark and e.is_selected) else "#E5E7EB"
             mark = "✓ " if (include_selected_mark and e.is_selected) else ""
-            rows.append(
-                f"<tr>"
-                f"<td align='left' dir='ltr' style='color:#9CA3AF; padding:3px 4px 3px 0; font-size:11px; white-space:nowrap;'>"
-                f"{ltr(e.source_set)}</td>"
-                f"<td align='right' dir='ltr' style='color:{name_color}; font-weight:600; padding:3px 6px; font-size:12px;'>"
-                f"{mark}{ltr(e.name)}</td>"
-                f"{badge}</tr>"
-            )
+            if rtl:
+                rows.append(
+                    f"<tr>"
+                    f"<td align='left' dir='ltr' style='color:#9CA3AF; padding:3px 4px 3px 0; font-size:11px; white-space:nowrap;'>"
+                    f"{ltr(e.source_set)}</td>"
+                    f"<td align='right' dir='ltr' style='color:{name_color}; font-weight:600; padding:3px 6px; font-size:12px;'>"
+                    f"{mark}{ltr(e.name)}</td>"
+                    f"{badge}</tr>"
+                )
+            else:
+                rows.append(
+                    f"<tr>{badge}"
+                    f"<td align='left' dir='ltr' style='color:{name_color}; font-weight:600; padding:3px 6px; font-size:12px;'>"
+                    f"{mark}{ltr(e.name)}</td>"
+                    f"<td align='right' dir='ltr' style='color:#9CA3AF; padding:3px 0 3px 4px; font-size:11px; white-space:nowrap;'>"
+                    f"{ltr(e.source_set)}</td></tr>"
+                )
         else:
-            rows.append(
-                f"<tr>"
-                f"<td colspan='2' align='right' dir='rtl' style='color:#F87171; font-weight:700; padding:3px 6px; font-size:12px;'>"
-                f"התנגשות ({len(entries)})</td>"
-                f"{badge}</tr>"
-            )
+            col_lbl = tr("props.collision_count", count=len(entries))
+            if rtl:
+                rows.append(
+                    f"<tr>"
+                    f"<td colspan='2' align='right' dir='rtl' style='color:#F87171; font-weight:700; padding:3px 6px; font-size:12px;'>"
+                    f"{col_lbl}</td>"
+                    f"{badge}</tr>"
+                )
+            else:
+                rows.append(
+                    f"<tr>{badge}"
+                    f"<td colspan='2' align='left' dir='ltr' style='color:#F87171; font-weight:700; padding:3px 6px; font-size:12px;'>"
+                    f"{col_lbl}</td></tr>"
+                )
     return (
         "<table dir='ltr' width='100%' cellspacing='0' cellpadding='2' "
         "style='border-collapse:collapse; margin-top:4px;'>"

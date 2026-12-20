@@ -11,7 +11,7 @@ Desktop toolkit for inspecting, planning, and merging `.SET` folders for the **K
 ## Project Structure
 
 - `korg_pa/` — Binary parser (`KORF`, `OC31`/`OC32`), dependency graph, merger, editor, and validator
-- `set_builder/` — PyQt6 RTL Set Builder desktop application
+- `set_builder/` — PyQt6 multilingual (RTL/LTR) Set Builder desktop application
 - `set_builder_mvp.py` / `Launch_Set_Builder_MVP.bat` — Application entrypoints
 - `tests/` — Engine and UI unit tests (`pytest`)
 - `packaging/` — Windows embeddable Python + Inno Setup build scripts
@@ -37,3 +37,7 @@ Every push to `main`/`master` or tag `v*` builds Windows distributions using Pyt
 - `KorgSetBuilder-Setup.exe` — Inno Setup installer (per-user, no admin required)
 - `KorgSetBuilder-Portable.exe` — Zstandard self-extracting portable executable (7-Zip ZS SFX)
 - `KorgSetBuilder-Portable.tar.zst` — Zstandard-compressed portable archive with `Launch_Korg_Set_Builder.bat`
+
+## Adding Languages / Translations
+
+The app auto-discovers JSON locales in `set_builder/locales/` (currently Hebrew and English, with OS language auto-detection on first launch). See [CONTRIBUTING_LANGUAGES.md](CONTRIBUTING_LANGUAGES.md) for step-by-step instructions on adding a new UI language, Help guide, or Inno Setup installer language.

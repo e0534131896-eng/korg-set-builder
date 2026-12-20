@@ -194,7 +194,9 @@ def load_set_items(
     n_styles = len(dg.styles)
     for idx, st in enumerate(dg.styles, start=1):
         if idx == 1 or idx == n_styles or idx % 15 == 0:
-            _emit(65 + int(20 * idx / max(1, n_styles)), f"{sn}: מנתח מקצבים ({idx}/{n_styles})...")
+            from .i18n import tr as _tr
+
+            _emit(65 + int(20 * idx / max(1, n_styles)), _tr("worker.loading_styles", sn=sn, idx=idx, total=n_styles))
         sec_deps, pcm_hashes, snd_keys, dk_keys = _resolve_perf_sections(
             dg, sn, st, sound_pcm_cache, pcm_hash_cache
         )
@@ -226,7 +228,9 @@ def load_set_items(
     n_perfs = len(dg.performances)
     for idx, pf in enumerate(dg.performances, start=1):
         if idx == 1 or idx == n_perfs or idx % 15 == 0:
-            _emit(85 + int(10 * idx / max(1, n_perfs)), f"{sn}: מנתח Performances ({idx}/{n_perfs})...")
+            from .i18n import tr as _tr
+
+            _emit(85 + int(10 * idx / max(1, n_perfs)), _tr("worker.loading_perfs", sn=sn, idx=idx, total=n_perfs))
         pf_sec_deps, pcm_hashes, snd_keys, dk_keys = _resolve_perf_sections(
             dg, sn, pf, sound_pcm_cache, pcm_hash_cache
         )
@@ -257,7 +261,9 @@ def load_set_items(
     if pad_dir.is_dir():
         pad_files = sorted(pad_dir.glob("*.PAD"))
         for f_idx, fp in enumerate(pad_files, start=1):
-            _emit(95 + int(5 * f_idx / max(1, len(pad_files))), f"{sn}: מנתח פאדים ({f_idx}/{len(pad_files)})...")
+            from .i18n import tr as _tr
+
+            _emit(95 + int(5 * f_idx / max(1, len(pad_files))), _tr("worker.loading_pads", sn=sn, idx=f_idx, total=len(pad_files)))
             kf = parse_korf_file(fp)
             bf = fp.name.upper()
             for e, c in zip(kf.toc_entries, kf.data_chunks):
@@ -314,5 +320,7 @@ def load_set_items(
                     )
                 )
 
-    _emit(100, f"{sn}: הטעינה הושלמה")
+    from .i18n import tr as _tr
+
+    _emit(100, _tr("worker.loading_done", sn=sn))
     return styles, perfs, pads

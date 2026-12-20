@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .i18n import qt_direction, tr
 from .theme import STUDIO_QSS, ltr_token, rtl_text
 from .updater import (
     ReleaseAsset,
@@ -76,8 +77,8 @@ class UpdateDialog(QDialog):
         self._download_worker: Optional[UpdateDownloadWorker] = None
         self._downloaded_path: Optional[Path] = None
 
-        self.setWindowTitle("עדכון חדש זמין")
-        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.setWindowTitle(tr("update.title"))
+        self.setLayoutDirection(qt_direction())
         self.setMinimumSize(500, 360)
         self.setStyleSheet(STUDIO_QSS)
 
@@ -85,14 +86,13 @@ class UpdateDialog(QDialog):
         root.setContentsMargins(16, 16, 16, 14)
         root.setSpacing(10)
 
-        title = QLabel(rtl_text(f"גרסה חדשה זמינה: {ltr_token(f'v{release.version}')}"))
+        title = QLabel(rtl_text(tr("update.new_version", ver=ltr_token(f"v{release.version}"))))
         title.setStyleSheet("font-size: 16px; font-weight: 700; color: #10B981;")
         root.addWidget(title)
 
         meta = QLabel(
             rtl_text(
-                f"גרסה נוכחית: {ltr_token(current_version)}  |  "
-                f"סוג התקנה: {dist_channel_label(dist_channel)}"
+                tr("update.meta", ver=ltr_token(current_version), channel=dist_channel_label(dist_channel))
             )
         )
         meta.setStyleSheet("color: #9CA3AF; font-size: 12px;")
@@ -100,19 +100,21 @@ class UpdateDialog(QDialog):
 
         if self._asset is not None and self._asset.size > 0:
             asset_lbl = QLabel(
-                rtl_text(f"קובץ להורדה: {ltr_token(self._asset.name)} ({_format_mb(self._asset.size)})")
+                rtl_text(
+                    tr("update.asset", name=ltr_token(self._asset.name), size=_format_mb(self._asset.size))
+                )
             )
             asset_lbl.setStyleSheet("color: #D1D5DB; font-size: 12px;")
             root.addWidget(asset_lbl)
 
-        notes_lbl = QLabel("מה חדש בגרסה:")
+        notes_lbl = QLabel(tr("update.notes_label"))
         notes_lbl.setStyleSheet("font-weight: 600;")
         root.addWidget(notes_lbl)
 
         self._notes = QTextBrowser()
         self._notes.setReadOnly(True)
         self._notes.setOpenExternalLinks(True)
-        self._notes.setPlainText(release.body or "אין הערות שחרור לגרסה זו.")
+        self._notes.setPlainText(release.body or tr("update.no_notes"))
         root.addWidget(self._notes, stretch=1)
 
         self._status_lbl = QLabel("")
@@ -127,19 +129,19 @@ class UpdateDialog(QDialog):
         root.addWidget(self._progress)
 
         btn_row = QHBoxLayout()
-        self._btn_open_page = QPushButton("פתח דף שחרור")
+        self._btn_open_page = QPushButton(tr("update.btn_open_page"))
         self._btn_open_page.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl(self._release.html_url))
         )
         btn_row.addWidget(self._btn_open_page)
         btn_row.addStretch(1)
 
-        self._btn_reveal = QPushButton("הצג בתיקייה")
+        self._btn_reveal = QPushButton(tr("update.btn_reveal"))
         self._btn_reveal.setVisible(False)
         self._btn_reveal.clicked.connect(self._on_reveal_clicked)
         btn_row.addWidget(self._btn_reveal)
 
-        self._btn_cancel = QPushButton("סגור")
+        self._btn_cancel = QPushButton(tr("common.close"))
         self._btn_cancel.clicked.connect(self._on_cancel_clicked)
         btn_row.addWidget(self._btn_cancel)
 
@@ -152,10 +154,10 @@ class UpdateDialog(QDialog):
 
     def _primary_button_text(self) -> str:
         if self._dist_channel == "installed" and self._asset is not None:
-            return "עדכן והפעל מחדש"
+            return tr("update.btn_install_restart")
         if self._dist_channel in ("portable-sfx", "portable") and self._asset is not None:
-            return "הורד גרסה חדשה"
-        return "פתח דף הורדה בדפדפן"
+            return tr("update.btn_download")
+        return tr("update.btn_open_browser")
 
     def _on_primary_clicked(self) -> None:
         if self._downloaded_path is not None:
@@ -185,7 +187,7 @@ class UpdateDialog(QDialog):
         default_path = str(default_dir / self._asset.name)
         chosen, _ = QFileDialog.getSaveFileName(
             self,
-            "בחר מיקום לשמירת הגרסה החדשה",
+            tr("update.save_dialog_title"),
             default_path,
             f"Release Package (*{Path(self._asset.name).suffix});;All Files (*.*)",
         )
@@ -197,9 +199,9 @@ class UpdateDialog(QDialog):
         assert self._asset is not None
         self._btn_primary.setEnabled(False)
         self._btn_open_page.setEnabled(False)
-        self._btn_cancel.setText("בטל הורדה")
+        self._btn_cancel.setText(tr("update.btn_cancel_download"))
         self._status_lbl.setVisible(True)
-        self._status_lbl.setText(rtl_text(f"מוריד את {ltr_token(self._asset.name)}..."))
+        self._status_lbl.setText(rtl_text(tr("update.downloading_file", name=ltr_token(self._asset.name))))
         self._progress.setVisible(True)
         self._progress.setRange(0, 0)  # indeterminate until Content-Length arrives
 
@@ -217,11 +219,10 @@ class UpdateDialog(QDialog):
                 self._progress.setRange(0, 100)
             pct = min(100, int((downloaded / total) * 100))
             self._progress.setValue(pct)
-            self._status_lbl.setText(
-                rtl_text(f"מוריד... {ltr_token(f'{_format_mb(downloaded)} / {_format_mb(total)} ({pct}%)')}")
-            )
+            prog = f"{_format_mb(downloaded)} / {_format_mb(total)} ({pct}%)"
+            self._status_lbl.setText(rtl_text(tr("update.downloading_pct", progress=ltr_token(prog))))
         else:
-            self._status_lbl.setText(rtl_text(f"מוריד... {ltr_token(_format_mb(downloaded))}"))
+            self._status_lbl.setText(rtl_text(tr("update.downloading_pct", progress=ltr_token(_format_mb(downloaded)))))
 
     def _on_download_finished(self, saved_path_str: str) -> None:
         self._download_worker = None
@@ -229,18 +230,18 @@ class UpdateDialog(QDialog):
         self._downloaded_path = saved_path
         self._progress.setRange(0, 100)
         self._progress.setValue(100)
-        self._btn_cancel.setText("סגור")
+        self._btn_cancel.setText(tr("common.close"))
         self._btn_open_page.setEnabled(True)
 
         if self._dist_channel == "installed":
-            self._status_lbl.setText("ההורדה הושלמה. מפעיל את ההתקנה...")
+            self._status_lbl.setText(tr("update.download_done_installing"))
             try:
                 _launch_installer(saved_path)
             except Exception as exc:
                 QMessageBox.critical(
                     self,
-                    "שגיאה בהפעלת ההתקנה",
-                    f"הקובץ ירד אך לא ניתן להפעיל אותו אוטומטית:\n{saved_path}\n\n{exc}",
+                    tr("update.install_error_title"),
+                    tr("update.install_error_text", path=saved_path, exc=exc),
                 )
                 self._btn_reveal.setVisible(True)
                 return
@@ -249,27 +250,27 @@ class UpdateDialog(QDialog):
                 self._on_request_quit()
             return
 
-        self._status_lbl.setText(rtl_text(f"ההורדה הושלמה: {ltr_token(saved_path.name)}"))
+        self._status_lbl.setText(rtl_text(tr("update.download_done_file", name=ltr_token(saved_path.name))))
         self._btn_reveal.setVisible(True)
         self._btn_primary.setEnabled(True)
         self._btn_primary.setText(
-            "פתח קובץ" if self._dist_channel == "portable-sfx" else "הצג בתיקייה"
+            tr("update.btn_open_file") if self._dist_channel == "portable-sfx" else tr("update.btn_reveal")
         )
 
     def _on_download_failed(self, error_msg: str) -> None:
         self._download_worker = None
         self._progress.setVisible(False)
         self._status_lbl.setText(error_msg)
-        self._btn_cancel.setText("סגור")
+        self._btn_cancel.setText(tr("common.close"))
         self._btn_primary.setEnabled(True)
         self._btn_open_page.setEnabled(True)
-        QMessageBox.warning(self, "שגיאה בהורדת העדכון", error_msg)
+        QMessageBox.warning(self, tr("update.download_error_title"), error_msg)
 
     def _on_download_cancelled(self) -> None:
         self._download_worker = None
         self._progress.setVisible(False)
-        self._status_lbl.setText("ההורדה בוטלה.")
-        self._btn_cancel.setText("סגור")
+        self._status_lbl.setText(tr("update.download_cancelled"))
+        self._btn_cancel.setText(tr("common.close"))
         self._btn_primary.setEnabled(True)
         self._btn_open_page.setEnabled(True)
 
@@ -281,7 +282,7 @@ class UpdateDialog(QDialog):
         if self._download_worker is not None and self._download_worker.isRunning():
             self._download_worker.request_cancel()
             self._btn_cancel.setEnabled(False)
-            self._status_lbl.setText("מבטל הורדה...")
+            self._status_lbl.setText(tr("update.cancelling"))
             return
         self.reject()
 

@@ -23,7 +23,40 @@ from korg_pa.editor import (
 from korg_pa.merger import apply_style_sts_overrides
 from korg_pa.validator import verify_built_set
 
+from .i18n import tr
 from .models import DEFAULT_SETS_ROOT, load_set_items
+import re as _re
+
+_PROGRESS_STATIC_MAP = {
+    "קורא RAM.KMP...": "progress.read_kmp",
+    "קורא פאדים ו-SongBook...": "progress.read_pads",
+    "הושלם פענוח המבנה": "progress.parse_done",
+    "טוען גרף תלויות של סט המקור...": "progress.merge_load_donor",
+    "מכין בסיס עבודה...": "progress.merge_prepare_base",
+    "מעבד מקצבים, Performances ופאדים...": "progress.merge_process_items",
+    "כותב בנקים (Style / Perf / Pad / Sound) ו-RAM.KMP...": "progress.merge_write_banks",
+    "אורז וכותב דגימות PCM...": "progress.merge_write_pcm",
+    "כתיבת ה-PCM הושלמה.": "progress.merge_pcm_done",
+}
+
+_PROGRESS_RATIO_PATTERNS = (
+    (_re.compile(r"^קורא PCM \((\d+)/(\d+)\)\.\.\.$"), "progress.read_pcm"),
+    (_re.compile(r"^קורא סאונדים \((\d+)/(\d+)\)\.\.\.$"), "progress.read_sounds"),
+    (_re.compile(r"^קורא Performances \((\d+)/(\d+)\)\.\.\.$"), "progress.read_perfs"),
+    (_re.compile(r"^קורא מקצבים \((\d+)/(\d+)\)\.\.\.$"), "progress.read_styles"),
+)
+
+
+def translate_progress_message(msg: str) -> str:
+    """Translate core `korg_pa` progress messages without modifying the core engine."""
+    key = _PROGRESS_STATIC_MAP.get(msg)
+    if key is not None:
+        return tr(key)
+    for pat, pkey in _PROGRESS_RATIO_PATTERNS:
+        m = pat.match(msg)
+        if m:
+            return tr(pkey, idx=m.group(1), total=m.group(2))
+    return msg
 
 
 class LoadSetWorker(QThread):
@@ -48,7 +81,7 @@ class LoadSetWorker(QThread):
             if cur >= total or cur != last_pct and (now - last_emit_ts >= 0.03 or cur == 0):
                 last_emit_ts = now
                 last_pct = cur
-                self.progress.emit(cur, total, msg)
+                self.progress.emit(cur, total, translate_progress_message(msg))
 
         try:
             styles, perfs, pads = load_set_items(
@@ -57,7 +90,7 @@ class LoadSetWorker(QThread):
             bank_names = read_favorite_bank_names(self._set_dir)
             self.finished_set.emit(self._set_name, self._set_dir.resolve(), styles, perfs, pads, bank_names)
         except Exception as exc:
-            self.failed.emit(f"שגיאה בטעינת {self._set_name}: {exc}")
+            self.failed.emit(tr("dialog.load_set.worker_error", sn=self._set_name, exc=exc))
 
 
 class BuildWorker(QThread):
@@ -143,7 +176,7 @@ class BuildWorker(QThread):
 
             def _on_progress(cur: int, total: int, msg: str) -> None:
                 scaled = int(75 * cur / max(1, total))
-                self.progress_changed.emit(scaled, 100, msg)
+                self.progress_changed.emit(scaled, 100, translate_progress_message(msg))
 
             report = commit_edit_session(
                 base_dir=None,
@@ -151,14 +184,14 @@ class BuildWorker(QThread):
                 out_dir=self._out_dir,
                 progress_cb=_on_progress,
             )
-            self.progress_changed.emit(77, 100, "מעדכן הגדרות STS ושמות בנקים...")
+            self.progress_changed.emit(77, 100, tr("worker.build_updating_sts"))
             for perf_sn, ov_list in self._sts_overrides_by_perf_set.items():
                 if ov_list:
                     apply_style_sts_overrides(report.output_dir, self._source_map[perf_sn], ov_list)
             if self._target_bank_names:
                 write_favorite_bank_names(report.output_dir, self._target_bank_names)
 
-            self.progress_changed.emit(82, 100, "מאמת את תקינות הסט שנבנה...")
+            self.progress_changed.emit(82, 100, tr("worker.build_verifying"))
             expected_style_names = {(bf.upper(), sl): nm for bf, sl, nm in self._style_renames}
             expected_perf_names = {(bf.upper(), sl): nm for bf, sl, nm in self._perf_renames}
             sts_override_sections: Dict[Tuple[str, int], Set[str]] = {}
@@ -182,16 +215,18 @@ class BuildWorker(QThread):
             n_perfs = sum(len(v[0]) for v in self._perf_ops.values())
             n_pads = sum(len(v[0]) for v in self._pad_ops.values())
             if ok:
-                summary = (
-                    f"הסט נבנה ואומת בהצלחה!\n\n"
-                    f"נתיב היעד: {report.output_dir}\n"
-                    f"מקצבים: {n_styles} | צלילים (Perf): {n_perfs} | פאדים: {n_pads}"
+                summary = tr(
+                    "worker.build_success_report",
+                    out_dir=report.output_dir,
+                    styles=n_styles,
+                    perfs=n_perfs,
+                    pads=n_pads,
                 )
             else:
-                summary = (
-                    f"הבנייה הסתיימה אך אימות הסט נכשל:\n\n{buf.getvalue().strip()}"
-                )
-            self.progress_changed.emit(100, 100, "הבנייה והאימות הושלמו!" if ok else "אימות הסט נכשל")
+                summary = tr("worker.build_verify_failed", details=buf.getvalue().strip())
+            self.progress_changed.emit(
+                100, 100, tr("worker.build_done_ok") if ok else tr("worker.build_done_fail")
+            )
             self.finished_report.emit(ok, summary)
         except Exception as exc:
-            self.finished_report.emit(False, f"שגיאה בבניית הסט: {exc}")
+            self.finished_report.emit(False, tr("worker.build_error", exc=exc))

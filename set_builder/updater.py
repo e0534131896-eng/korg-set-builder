@@ -26,11 +26,13 @@ _CHANNEL_ASSETS: Dict[str, str] = {
     "portable": "KorgSetBuilder-Portable.tar.zst",
 }
 
+from .i18n import tr
+
 _CHANNEL_LABELS: Dict[str, str] = {
-    "installed": "מותקנת",
+    "installed": "update.channel.installed",
     "portable-sfx": "Portable EXE",
-    "portable": "Portable (תיקייה)",
-    "git": "פיתוח (Git)",
+    "portable": "update.channel.portable",
+    "git": "update.channel.git",
 }
 
 _USER_AGENT = "KorgPa600SetBuilder-Updater"
@@ -79,7 +81,8 @@ def get_dist_channel(
 
 
 def dist_channel_label(channel: str) -> str:
-    return _CHANNEL_LABELS.get(channel, channel)
+    val = _CHANNEL_LABELS.get(channel, channel)
+    return tr(val) if val.startswith("update.channel.") else val
 
 
 def normalize_version(version: str) -> str:
@@ -155,7 +158,7 @@ def fetch_latest_release(repo: str = GITHUB_REPO, timeout: float = 8.0) -> Relea
     with urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     if not isinstance(data, dict):
-        raise ValueError("תשובה לא תקינה משרת GitHub")
+        raise ValueError(tr("update.err_invalid_response"))
     return parse_release_payload(data)
 
 
@@ -178,7 +181,7 @@ def download_file_chunked(
             downloaded = 0
             while True:
                 if cancel_check is not None and cancel_check():
-                    raise InterruptedError("ההורדה בוטלה")
+                    raise InterruptedError(tr("update.err_cancelled"))
                 chunk = resp.read(chunk_size)
                 if not chunk:
                     break
@@ -222,13 +225,13 @@ class UpdateCheckWorker(QThread):
         try:
             info = fetch_latest_release(self._repo)
         except HTTPError as exc:
-            self.check_failed.emit(f"שגיאת HTTP {exc.code} בבדיקת עדכונים.")
+            self.check_failed.emit(tr("update.err_check_http", code=exc.code))
             return
         except URLError:
-            self.check_failed.emit("לא ניתן להתחבר ל-GitHub. בדוק את חיבור האינטרנט.")
+            self.check_failed.emit(tr("update.err_check_network"))
             return
         except Exception as exc:
-            self.check_failed.emit(f"בדיקת העדכונים נכשלה: {exc}")
+            self.check_failed.emit(tr("update.err_check_generic", exc=exc))
             return
 
         if is_newer_version(current, info.version):
@@ -266,8 +269,8 @@ class UpdateDownloadWorker(QThread):
         except InterruptedError:
             self.cancelled.emit()
         except HTTPError as exc:
-            self.failed.emit(f"שגיאת HTTP {exc.code} בהורדת העדכון.")
+            self.failed.emit(tr("update.err_dl_http", code=exc.code))
         except URLError:
-            self.failed.emit("החיבור נקטע במהלך הורדת העדכון.")
+            self.failed.emit(tr("update.err_dl_network"))
         except Exception as exc:
-            self.failed.emit(f"הורדת העדכון נכשלה: {exc}")
+            self.failed.emit(tr("update.err_dl_generic", exc=exc))

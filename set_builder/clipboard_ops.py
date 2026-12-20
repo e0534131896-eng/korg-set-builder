@@ -117,30 +117,30 @@ def plan_fill_free_slots(
     return assigned
 
 
+from .i18n import qt_direction, tr
+
+
 def ask_collision_action(
     parent: QWidget,
     collision_count: int,
     is_swap: bool,
 ) -> str:
-    """Prompt the user in RTL Hebrew: returns 'swap', 'fill_free', or 'cancel'."""
+    """Prompt the user on target collision: returns 'swap', 'fill_free', or 'cancel'."""
     box = QMessageBox(parent)
-    box.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+    box.setLayoutDirection(qt_direction())
     box.setIcon(QMessageBox.Icon.Question)
-    box.setWindowTitle("התנגשות במיקום היעד")
-    verb = "להחליף מיקומים" if is_swap else "לדרוס את התוכן ביעד"
-    box.setText(
-        f"קיימים {collision_count} מיקומים תפוסים ביעד.\n"
-        f"איך תרצה להמשיך?"
-    )
+    box.setWindowTitle(tr("dialog.collision.title"))
+    verb = tr("dialog.collision.verb_swap") if is_swap else tr("dialog.collision.verb_overwrite")
+    box.setText(tr("dialog.collision.text", count=collision_count))
     btn_swap = box.addButton(
-        f"החלף ({verb})",
+        tr("dialog.collision.replace", verb=verb),
         QMessageBox.ButtonRole.AcceptRole,
     )
     btn_fill = box.addButton(
-        "מלא פנויים",
+        tr("dialog.collision.fill_free"),
         QMessageBox.ButtonRole.ActionRole,
     )
-    box.addButton("בטל", QMessageBox.ButtonRole.RejectRole)
+    box.addButton(tr("common.cancel"), QMessageBox.ButtonRole.RejectRole)
     box.setDefaultButton(btn_fill)
     box.exec()
     clicked = box.clickedButton()

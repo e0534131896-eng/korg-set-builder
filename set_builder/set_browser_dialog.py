@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
 )
 
 
+from .i18n import qt_direction, tr
 from .theme import ltr_token, rtl_text
 
 
@@ -55,11 +56,11 @@ class SetBrowserDialog(QDialog):
         else:
             self._cur_dir = Path.home().resolve()
 
-        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.setLayoutDirection(qt_direction())
         self.setModal(True)
         self.resize(780, 540)
         self.setWindowTitle(
-            "ייבוא סטים (.SET)" if mode == "import" else "ייצוא ובניית סט (.SET)"
+            tr("browser.title_import") if mode == "import" else tr("browser.title_export")
         )
 
         self._init_ui(default_export_name)
@@ -83,12 +84,12 @@ class SetBrowserDialog(QDialog):
         # Header / Navigation bar
         nav_row = QHBoxLayout()
         nav_row.setSpacing(8)
-        self._btn_up = QPushButton("תיקייה למעלה")
+        self._btn_up = QPushButton(tr("browser.btn_up"))
         self._btn_up.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogToParent))
         self._btn_up.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_up.clicked.connect(self._on_up_clicked)
 
-        lbl_path = QLabel("מיקום נוכחי:")
+        lbl_path = QLabel(tr("browser.path_label"))
         lbl_path.setStyleSheet("color: #9CA3AF; font-weight: 700;")
 
         self._path_edit = QLineEdit()
@@ -96,7 +97,7 @@ class SetBrowserDialog(QDialog):
         self._path_edit.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self._path_edit.returnPressed.connect(self._on_path_entered)
 
-        self._btn_go = QPushButton("עבור")
+        self._btn_go = QPushButton(tr("browser.btn_go"))
         self._btn_go.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_go.clicked.connect(self._on_path_entered)
 
@@ -118,7 +119,7 @@ class SetBrowserDialog(QDialog):
         side_lay = QVBoxLayout(side_frame)
         side_lay.setContentsMargins(8, 8, 8, 8)
         side_lay.setSpacing(6)
-        side_hdr = QLabel("גישה מהירה")
+        side_hdr = QLabel(tr("browser.quick_access"))
         side_hdr.setStyleSheet("color: #9CA3AF; font-size: 12px; font-weight: 700; border: none;")
         side_lay.addWidget(side_hdr)
 
@@ -160,18 +161,17 @@ class SetBrowserDialog(QDialog):
         hint_row = QHBoxLayout()
         self._hint_lbl = QLabel(
             rtl_text(
-                f"סמן תיקיית {ltr_token('.SET')} אחת או יותר (לחיצה כפולה נכנסת לתיקייה רגילה, "
-                f"{ltr_token('Ctrl/Shift')} לסימון מרובה):"
+                tr("browser.hint_import", ext=ltr_token(".SET"), keys=ltr_token("Ctrl/Shift"))
             )
             if self._mode == "import"
-            else rtl_text("בחר את תיקיית היעד שבה יישמר הסט החדש (לחיצה כפולה נכנסת לתיקייה):")
+            else rtl_text(tr("browser.hint_export"))
         )
         self._hint_lbl.setStyleSheet("color: #9CA3AF; font-size: 12px; border: none;")
         self._hint_lbl.setWordWrap(True)
         hint_row.addWidget(self._hint_lbl, stretch=1)
 
         if self._mode == "import":
-            self._btn_select_all_sets = QPushButton("סמן את כל הסטים כאן")
+            self._btn_select_all_sets = QPushButton(tr("browser.btn_select_all"))
             self._btn_select_all_sets.setCursor(Qt.CursorShape.PointingHandCursor)
             self._btn_select_all_sets.clicked.connect(self._on_select_all_sets)
             hint_row.addWidget(self._btn_select_all_sets)
@@ -227,7 +227,7 @@ class SetBrowserDialog(QDialog):
 
             name_row = QHBoxLayout()
             name_row.setSpacing(8)
-            lbl_name = QLabel(rtl_text(f"שם הסט לייצוא ({ltr_token('.SET')}):"))
+            lbl_name = QLabel(rtl_text(tr("browser.export_name_label", ext=ltr_token(".SET"))))
             lbl_name.setStyleSheet("color: #E5E7EB; font-weight: 700; border: none;")
             self._export_name_edit = QLineEdit(default_export_name)
             self._export_name_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
@@ -258,12 +258,12 @@ class SetBrowserDialog(QDialog):
         self._status_lbl.setStyleSheet("color: #9CA3AF; font-size: 12px;")
         footer.addWidget(self._status_lbl, stretch=1)
 
-        self._btn_cancel = QPushButton("ביטול")
+        self._btn_cancel = QPushButton(tr("common.cancel"))
         self._btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_cancel.clicked.connect(self.reject)
 
         self._btn_primary = QPushButton(
-            "ייבא סטים נבחרים" if self._mode == "import" else "בנה וייצא סט"
+            tr("browser.btn_import") if self._mode == "import" else tr("browser.btn_export")
         )
         self._btn_primary.setObjectName("primaryBuildBtn")
         self._btn_primary.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -280,10 +280,10 @@ class SetBrowserDialog(QDialog):
         drive_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DriveHDIcon)
 
         candidates = [
-            ("תיקיית הסטים", self._cur_dir, folder_icon),
-            ("שולחן העבודה", Path.home() / "Desktop", folder_icon),
-            ("הורדות", Path.home() / "Downloads", folder_icon),
-            ("מסמכים", Path.home() / "Documents", folder_icon),
+            (tr("browser.place_sets"), self._cur_dir, folder_icon),
+            (tr("browser.place_desktop"), Path.home() / "Desktop", folder_icon),
+            (tr("browser.place_downloads"), Path.home() / "Downloads", folder_icon),
+            (tr("browser.place_documents"), Path.home() / "Documents", folder_icon),
         ]
         seen: set[Path] = set()
         for label, path, icon in candidates:
@@ -320,7 +320,7 @@ class SetBrowserDialog(QDialog):
 
         for sub in subdirs:
             is_set = _is_set_dir(sub)
-            label = f"{sub.name}  [סט]" if is_set else sub.name
+            label = tr("browser.set_tag", name=sub.name) if is_set else sub.name
             item = QListWidgetItem(set_icon if is_set else dir_icon, label)
             item.setData(Qt.ItemDataRole.UserRole, str(sub))
             item.setData(Qt.ItemDataRole.UserRole + 1, is_set)
@@ -343,7 +343,7 @@ class SetBrowserDialog(QDialog):
         if p.is_dir():
             self._navigate_to(p)
         else:
-            QMessageBox.warning(self, "נתיב לא קיים", "התיקייה שהוזנה לא נמצאה.")
+            QMessageBox.warning(self, tr("browser.bad_path_title"), tr("browser.bad_path_text"))
             self._path_edit.setText(str(self._cur_dir))
 
     def _on_shortcut_clicked(self, item: QListWidgetItem) -> None:
@@ -382,13 +382,13 @@ class SetBrowserDialog(QDialog):
         if self._mode == "import":
             chosen = self.selected_sets()
             if chosen:
-                self._status_lbl.setText(f"נבחרו {len(chosen)} סטים לייבוא")
+                self._status_lbl.setText(tr("browser.status_selected", count=len(chosen)))
                 self._btn_primary.setEnabled(True)
             else:
-                self._status_lbl.setText("בחר לפחות תיקיית .SET אחת")
+                self._status_lbl.setText(tr("browser.status_select_one"))
                 self._btn_primary.setEnabled(False)
         else:
-            self._status_lbl.setText(f"יישמר בתוך: {self._cur_dir}")
+            self._status_lbl.setText(tr("browser.status_save_in", dir=self._cur_dir))
             self._btn_primary.setEnabled(True)
 
     def selected_sets(self) -> List[Path]:
@@ -431,8 +431,8 @@ class SetBrowserDialog(QDialog):
         if out_dir.exists():
             res = QMessageBox.question(
                 self,
-                "הסט כבר קיים",
-                f"התיקייה {out_dir.name} כבר קיימת במיקום זה.\nהאם לדרוס/לעדכן אותה?",
+                tr("browser.overwrite_title"),
+                tr("browser.overwrite_text", name=out_dir.name),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -447,15 +447,15 @@ class SetBrowserDialog(QDialog):
         self._dir_list.setEnabled(False)
         self._export_name_edit.setEnabled(False)
         self._btn_primary.setEnabled(False)
-        self._btn_primary.setText(rtl_text("בונה ומאמת..."))
+        self._btn_primary.setText(rtl_text(tr("header.building")))
         self._btn_cancel.setEnabled(False)
 
         self._progress_lbl.setVisible(True)
-        self._progress_lbl.setText(rtl_text("מתחיל בנייה..."))
+        self._progress_lbl.setText(rtl_text(tr("browser.starting_build")))
         self._progress_bar.setVisible(True)
         self._progress_bar.setRange(0, 100)
         self._progress_bar.setValue(0)
-        self._progress_bar.setFormat(rtl_text("מתחיל בנייה..."))
+        self._progress_bar.setFormat(rtl_text(tr("browser.starting_build")))
 
         self.export_requested.emit(out_dir)
 
@@ -473,15 +473,15 @@ class SetBrowserDialog(QDialog):
         self._building = False
         self._progress_bar.setRange(0, 100)
         self._progress_bar.setValue(100 if ok else 0)
-        self._progress_bar.setFormat("100% — הושלם בהצלחה" if ok else "הבנייה נכשלה")
-        self._progress_lbl.setText("הבנייה והאימות הושלמו בהצלחה!" if ok else "אירעה שגיאה בבנייה.")
+        self._progress_bar.setFormat(tr("browser.done_ok") if ok else tr("browser.done_fail"))
+        self._progress_lbl.setText(tr("browser.status_ok") if ok else tr("browser.status_fail"))
 
         if ok:
             self._build_succeeded = True
             self._btn_primary.setEnabled(True)
-            self._btn_primary.setText("סגור")
+            self._btn_primary.setText(tr("common.close"))
             self._btn_cancel.setVisible(False)
-            QMessageBox.information(self, "הבנייה והאימות הושלמו בהצלחה", report_text.strip())
+            QMessageBox.information(self, tr("dialog.export.success_title"), report_text.strip())
             self.accept()
         else:
             self._btn_up.setEnabled(True)
@@ -491,9 +491,9 @@ class SetBrowserDialog(QDialog):
             self._dir_list.setEnabled(True)
             self._export_name_edit.setEnabled(True)
             self._btn_primary.setEnabled(True)
-            self._btn_primary.setText("נסה שוב")
+            self._btn_primary.setText(tr("common.retry"))
             self._btn_cancel.setEnabled(True)
-            QMessageBox.critical(self, "שגיאה בבנייה או באימות", report_text.strip())
+            QMessageBox.critical(self, tr("dialog.export.error_title"), report_text.strip())
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         if self._building:

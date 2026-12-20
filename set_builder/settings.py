@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
 from typing import Optional
+
+from .i18n import detect_system_language
 
 DEFAULT_SETTINGS_PATH = Path.home() / ".korg_set_builder" / "settings.json"
 
@@ -16,6 +18,7 @@ class AppSettings:
     auto_check_updates: bool = True
     auto_relocate_perfs: bool = False
     auto_relocate_pads: bool = False
+    language: str = field(default_factory=detect_system_language)
 
 
 def load_app_settings(path: Optional[Path] = None) -> AppSettings:
@@ -28,10 +31,13 @@ def load_app_settings(path: Optional[Path] = None) -> AppSettings:
         return AppSettings()
     if not isinstance(raw, dict):
         return AppSettings()
+    raw_lang = raw.get("language")
+    lang = str(raw_lang).strip().lower() if isinstance(raw_lang, str) and raw_lang.strip() else detect_system_language()
     return AppSettings(
         auto_check_updates=bool(raw.get("auto_check_updates", True)),
         auto_relocate_perfs=bool(raw.get("auto_relocate_perfs", False)),
         auto_relocate_pads=bool(raw.get("auto_relocate_pads", False)),
+        language=lang,
     )
 
 
@@ -42,6 +48,7 @@ def save_app_settings(settings: AppSettings, path: Optional[Path] = None) -> Non
         "auto_check_updates": bool(settings.auto_check_updates),
         "auto_relocate_perfs": bool(settings.auto_relocate_perfs),
         "auto_relocate_pads": bool(settings.auto_relocate_pads),
+        "language": str(settings.language or detect_system_language()),
     }
     tmp = target.with_suffix(target.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")

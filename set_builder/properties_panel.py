@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .i18n import is_rtl, qt_direction, tr
 from .models import STS_SECTIONS, slot_to_page_pos
 from .perf_picker_dialog import PerfChoice
 from .properties_render import (
@@ -105,7 +106,7 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
 
     def _init_ui(self) -> None:
         self.setFixedWidth(340)
-        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.setLayoutDirection(qt_direction())
         self.setObjectName("propsPanel")
         self.setStyleSheet(
             "QFrame#propsPanel { background: #2B2F36; border: 1px solid #3A3F47; border-radius: 8px; }"
@@ -117,16 +118,16 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
         badge_bg = "#0F766E" if self._mode == "target" else "#0369A1"
         top_hdr = QHBoxLayout()
         top_hdr.setSpacing(6)
-        self._badge = QLabel("מאפיינים")
+        self._badge = QLabel(tr("props.badge"))
         self._badge.setStyleSheet(
             f"background: {badge_bg}; color: #FFFFFF; font-weight: 700; font-size: 11px; "
             "padding: 4px 10px; border-radius: 4px;"
         )
         top_hdr.addWidget(self._badge, stretch=1)
         if self._mode == "source":
-            self._btn_base_set = QPushButton("הגדר כסט בסיס")
+            self._btn_base_set = QPushButton(tr("props.set_base"))
             self._btn_base_set.setObjectName("accentBtn")
-            self._btn_base_set.setToolTip("הוסף את כל המקצבים, ה-Performances והפאדים של סט זה לסט הסופי")
+            self._btn_base_set.setToolTip(tr("props.set_base_tooltip"))
             self._btn_base_set.clicked.connect(self.set_base_requested)
             top_hdr.addWidget(self._btn_base_set)
         self._title = QLabel("")
@@ -146,7 +147,7 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
         edit_lay.setSpacing(6)
         self._name_edit = QLineEdit()
         self._name_edit.setMaxLength(17)
-        self._save_btn = QPushButton("עדכן שם")
+        self._save_btn = QPushButton(tr("props.update_name"))
         self._save_btn.setObjectName("accentBtn")
         self._save_btn.clicked.connect(self._on_save_name)
         edit_lay.addWidget(self._name_edit, stretch=1)
@@ -154,7 +155,7 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
         lay.addWidget(self._edit_box)
 
         # Target-mode move + tempo + pad volume controls
-        self._move_btn = QPushButton(rtl_text("העבר למיקום..."))
+        self._move_btn = QPushButton(rtl_text(tr("props.move_to")))
         self._move_btn.setObjectName("accentBtn")
         self._move_btn.clicked.connect(self._on_move_item)
         self._move_btn.setVisible(False)
@@ -167,19 +168,19 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
         tempo_outer.setSpacing(6)
         tempo_row = QHBoxLayout()
         tempo_row.setSpacing(6)
-        tempo_lbl = QLabel("טמפו:")
+        tempo_lbl = QLabel(tr("props.tempo_label"))
         tempo_lbl.setStyleSheet("font-weight: 700; font-size: 12px; color: #9CA3AF; border: none;")
         self._tempo_spin = QSpinBox()
         self._tempo_spin.setRange(30, 250)
         self._tempo_spin.setSuffix(" BPM")
         self._tempo_spin.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self._tempo_spin.valueChanged.connect(self._on_tempo_changed)
-        self._tempo_apply_btn = QPushButton("החל")
+        self._tempo_apply_btn = QPushButton(tr("common.apply"))
         self._tempo_apply_btn.setObjectName("accentBtn")
         self._tempo_apply_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._tempo_apply_btn.clicked.connect(lambda: self.target_batch_tempo_requested.emit(self._tempo_spin.value()))
         self._tempo_apply_btn.setVisible(False)
-        self._tempo_reset_btn = QPushButton("איפוס")
+        self._tempo_reset_btn = QPushButton(tr("common.reset"))
         self._tempo_reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._tempo_reset_btn.clicked.connect(self._on_tempo_reset_clicked)
         tempo_row.addWidget(tempo_lbl)
@@ -198,7 +199,7 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
         pad_vol_lay = QVBoxLayout(self._pad_vol_card)
         pad_vol_lay.setContentsMargins(10, 6, 10, 6)
         pad_vol_lay.setSpacing(4)
-        pad_vol_hdr = QLabel("עוצמת פאד יחסית:")
+        pad_vol_hdr = QLabel(tr("props.pad_vol_header"))
         pad_vol_hdr.setStyleSheet("font-weight: 700; font-size: 11px; color: #9CA3AF; border: none;")
         pad_vol_lay.addWidget(pad_vol_hdr)
         pad_vol_row = QHBoxLayout()
@@ -211,7 +212,7 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
         self._pad_vol_lbl = QLabel("100%")
         self._pad_vol_lbl.setFixedWidth(42)
         self._pad_vol_lbl.setStyleSheet("color: #E5E7EB; font-weight: 700; font-size: 12px; border: none;")
-        self._pad_vol_reset_btn = QPushButton("איפוס")
+        self._pad_vol_reset_btn = QPushButton(tr("common.reset"))
         self._pad_vol_reset_btn.clicked.connect(self._on_pad_volume_reset)
         pad_vol_row.addWidget(self._pad_vol_slider, stretch=1)
         pad_vol_row.addWidget(self._pad_vol_lbl)
@@ -242,11 +243,11 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
 
         dst_grid = QGridLayout()
         dst_grid.setSpacing(6)
-        self._lbl_dst_bank = QLabel("בנק יעד:")
+        self._lbl_dst_bank = QLabel(tr("props.dst_bank"))
         self._cb_dst_bank = QComboBox()
-        self._lbl_dst_page = QLabel("עמוד יעד:")
+        self._lbl_dst_page = QLabel(tr("props.dst_page"))
         self._cb_dst_page = QComboBox()
-        self._lbl_dst_pos = QLabel("מיקום:")
+        self._lbl_dst_pos = QLabel(tr("props.dst_pos"))
         self._cb_dst_pos = QComboBox()
         self._cb_dst_pos.addItems([str(i) for i in range(1, 9)])
         self._cb_dst_bank.currentIndexChanged.connect(self._on_dst_bank_or_page_changed)
@@ -266,10 +267,10 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
 
         src_btns = QHBoxLayout()
         src_btns.setSpacing(6)
-        self._src_add_btn = QPushButton(rtl_text("+ הוסף לסט הסופי"))
+        self._src_add_btn = QPushButton(rtl_text(tr("props.add_to_final")))
         self._src_add_btn.setObjectName("primaryBuildBtn")
         self._src_add_btn.clicked.connect(lambda: self._emit_source_action(True))
-        self._src_del_btn = QPushButton("הסר")
+        self._src_del_btn = QPushButton(tr("common.remove"))
         self._src_del_btn.setObjectName("dangerBtn")
         self._src_del_btn.clicked.connect(lambda: self._emit_source_action(False))
         src_btns.addWidget(self._src_add_btn, stretch=1)
@@ -282,10 +283,10 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
         multi_lay.setContentsMargins(0, 0, 0, 0)
         multi_lay.setSpacing(6)
         self._cb_multi_mode = QComboBox()
-        self._cb_multi_mode.addItem("מלא משבצות פנויות (מהעמוד והלאה)", "fill_free")
-        self._cb_multi_mode.addItem("שמור על מיקום יחסי בעמוד (חסום התנגשות)", "keep_pos")
-        self._cb_multi_mode.setToolTip("איך לשבץ את המקצבים המסומנים בעמוד היעד")
-        self._src_multi_btn = QPushButton("העתק מסומנים ליעד")
+        self._cb_multi_mode.addItem(tr("props.multi_mode_fill"), "fill_free")
+        self._cb_multi_mode.addItem(tr("props.multi_mode_keep"), "keep_pos")
+        self._cb_multi_mode.setToolTip(tr("props.multi_mode_tooltip"))
+        self._src_multi_btn = QPushButton(tr("props.copy_selected"))
         self._src_multi_btn.setObjectName("primaryBuildBtn")
         self._src_multi_btn.clicked.connect(self._on_multi_copy)
         multi_lay.addWidget(self._cb_multi_mode)
@@ -313,7 +314,9 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
         self._body_lbl.setWordWrap(True)
         self._body_lbl.setTextFormat(Qt.TextFormat.RichText)
         self._body_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self._body_lbl.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+        self._body_lbl.setAlignment(
+            Qt.AlignmentFlag.AlignTop | (Qt.AlignmentFlag.AlignRight if is_rtl() else Qt.AlignmentFlag.AlignLeft)
+        )
         self._body_lbl.setStyleSheet("color: #D1D5DB; font-size: 12px; border: none; background: transparent;")
         scroll.setWidget(self._body_lbl)
         details_lay.addWidget(scroll)
@@ -321,10 +324,10 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
 
         remove_row = QHBoxLayout()
         remove_row.setSpacing(6)
-        self._remove_btn = QPushButton("הסר פריט מהסט הסופי")
+        self._remove_btn = QPushButton(tr("props.remove_from_final"))
         self._remove_btn.setObjectName("dangerBtn")
         self._remove_btn.clicked.connect(self._on_remove_item)
-        self._remove_page_btn = QPushButton("רוקן עמוד")
+        self._remove_page_btn = QPushButton(tr("props.clear_page"))
         self._remove_page_btn.setObjectName("dangerBtn")
         self._remove_page_btn.clicked.connect(self._on_remove_page)
         self._remove_page_btn.setVisible(False)
@@ -366,9 +369,9 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
         """Update the multi-selection count and show/hide the batch copy button in source mode."""
         self._multi_count = max(0, count)
         if self._multi_count > 0:
-            self._src_multi_btn.setText(f"העתק מסומנים ליעד ({self._multi_count})")
+            self._src_multi_btn.setText(tr("props.copy_selected_count", count=self._multi_count))
         else:
-            self._src_multi_btn.setText("העתק מסומנים ליעד")
+            self._src_multi_btn.setText(tr("props.copy_selected"))
         show = self._mode == "source" and self._multi_count > 1
         self._src_multi_box.setVisible(show)
         self._src_multi_btn.setVisible(show)
@@ -502,14 +505,14 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
 
         if self._active_focus == "bank":
             custom = bank_names.get(self._cur_bank, "") if kind == "style" else ""
-            self._badge.setText(f"סט מקור ({self._set_name}) • בנק")
+            self._badge.setText(tr("props.src_badge_bank", set=self._set_name))
             self._title.setText(f"{bank_lbl} — {custom}" if custom else bank_lbl)
             self._lbl_dst_page.setVisible(False)
             self._cb_dst_page.setVisible(False)
             self._lbl_dst_pos.setVisible(False)
             self._cb_dst_pos.setVisible(False)
-            self._src_add_btn.setText(rtl_text("+ העתק בנק שלם ליעד"))
-            self._src_del_btn.setText("הסר בנק")
+            self._src_add_btn.setText(rtl_text(tr("props.add_whole_bank")))
+            self._src_del_btn.setText(tr("props.remove_bank"))
 
             entries = [e for (bf, _sl), lst in slots_map.items() if bf == self._cur_bank for e in lst]
             sel_cnt = sum(1 for e in entries if e.is_selected)
@@ -517,28 +520,28 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
             self._src_del_btn.setVisible(sel_cnt > 0)
             self._src_add_btn.setEnabled(len(entries) > 0)
             rows = [
-                ("פריטים בבנק", self._ltr(len(entries))),
-                ("כבר נבחרו לסט הסופי", self._ltr(sel_cnt)),
-                ("נפח PCM של הבנק", self._ltr(f"{pcm_mb:.2f} MB")),
-                ("תוספת נטו לסט הסופי", self._ltr(f"+{add_mb:.2f} MB")),
+                (tr("props.row_items_bank"), self._ltr(len(entries))),
+                (tr("props.row_already_selected"), self._ltr(sel_cnt)),
+                (tr("props.row_bank_pcm"), self._ltr(f"{pcm_mb:.2f} MB")),
+                (tr("props.row_net_add"), self._ltr(f"+{add_mb:.2f} MB")),
             ]
             if sel_cnt > 0:
-                rows.append(("חיסכון בהסרת הבנק", self._ltr(f"-{rem_mb:.2f} MB")))
+                rows.append((tr("props.row_save_remove_bank"), self._ltr(f"-{rem_mb:.2f} MB")))
             self._body_lbl.setText(self._rtl_doc(self._kv_rows(rows)))
             self._refresh_target_combo_states()
             self._update_source_copy_availability()
             return
 
         if self._active_focus == "page":
-            self._badge.setText(f"סט מקור ({self._set_name}) • עמוד")
-            self._title.setText(rtl_text(f"{bank_lbl} | עמוד {ltr_token(f'P{self._cur_page + 1}')}"))
+            self._badge.setText(tr("props.src_badge_page", set=self._set_name))
+            self._title.setText(rtl_text(tr("props.page_title", bank=bank_lbl, page=ltr_token(f"P{self._cur_page + 1}"))))
             self._lbl_dst_page.setVisible(True)
             self._cb_dst_page.setVisible(True)
             self._cb_dst_page.setCurrentIndex(self._cur_page)
             self._lbl_dst_pos.setVisible(False)
             self._cb_dst_pos.setVisible(False)
-            self._src_add_btn.setText(rtl_text("+ העתק עמוד שלם ליעד"))
-            self._src_del_btn.setText("הסר עמוד")
+            self._src_add_btn.setText(rtl_text(tr("props.add_whole_page")))
+            self._src_del_btn.setText(tr("props.remove_page"))
 
             base_slot = self._cur_page * 8
             entries = [e for i in range(8) for e in slots_map.get((self._cur_bank, base_slot + i), [])]
@@ -547,24 +550,26 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
             self._src_del_btn.setVisible(sel_cnt > 0)
             self._src_add_btn.setEnabled(len(entries) > 0)
             rows = [
-                ("פריטים בעמוד", self._ltr(f"{len(entries)} / 8")),
-                ("כבר נבחרו לסט הסופי", self._ltr(sel_cnt)),
-                ("נפח PCM של העמוד", self._ltr(f"{pcm_mb:.2f} MB")),
-                ("תוספת נטו לסט הסופי", self._ltr(f"+{add_mb:.2f} MB")),
+                (tr("props.row_items_page"), self._ltr(f"{len(entries)} / 8")),
+                (tr("props.row_already_selected"), self._ltr(sel_cnt)),
+                (tr("props.row_page_pcm"), self._ltr(f"{pcm_mb:.2f} MB")),
+                (tr("props.row_net_add"), self._ltr(f"+{add_mb:.2f} MB")),
             ]
             if sel_cnt > 0:
-                rows.append(("חיסכון בהסרת העמוד", self._ltr(f"-{rem_mb:.2f} MB")))
+                rows.append((tr("props.row_save_remove_page"), self._ltr(f"-{rem_mb:.2f} MB")))
             self._body_lbl.setText(self._rtl_doc(self._kv_rows(rows)))
             self._refresh_target_combo_states()
             self._update_source_copy_availability()
             return
 
         slot_num = (self._selected_slot or 0) + 1
-        self._badge.setText(f"סט מקור ({self._set_name}) • {kind_title}")
+        self._badge.setText(tr("props.src_badge_item", set=self._set_name, kind=kind_title))
         if not self._cur_entries:
-            self._title.setText(rtl_text(f"{bank_lbl} | {ltr_token(f'P{self._cur_page + 1}')} | מיקום {slot_num}"))
+            self._title.setText(
+                rtl_text(tr("props.slot_title", bank=bank_lbl, page=ltr_token(f"P{self._cur_page + 1}"), slot=slot_num))
+            )
             self._src_box.setVisible(False)
-            self._body_lbl.setText(self._rtl_doc("משבצת ריקה בסט המקור."))
+            self._body_lbl.setText(self._rtl_doc(tr("props.empty_src_slot")))
             return
 
         info = self._cur_entries[0]
@@ -589,30 +594,30 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
         self._cb_dst_pos.setCurrentIndex(max(0, tgt_pos - 1))
 
         self._src_add_btn.setEnabled(True)
-        self._src_add_btn.setText("עדכן מיקום יעד" if info.is_selected else rtl_text("+ הוסף לסט הסופי"))
+        self._src_add_btn.setText(tr("props.update_target_loc") if info.is_selected else rtl_text(tr("props.add_to_final")))
         self._src_del_btn.setVisible(not is_multi_source and info.is_selected)
-        self._src_del_btn.setText("הסר מהסט")
+        self._src_del_btn.setText(tr("props.remove_from_set"))
         if is_multi_source:
             self._lbl_dst_pos.setVisible(False)
             self._cb_dst_pos.setVisible(False)
         self._refresh_target_combo_states()
         self._update_source_copy_availability()
 
-        delta_key = "חיסכון בהסרה" if info.is_selected else "תוספת נטו ל-RAM"
+        delta_key = tr("props.row_save_remove") if info.is_selected else tr("props.row_net_add_ram")
         delta_val = self._ltr(f"-{info.net_mb:.2f} MB" if info.is_selected else f"+{info.net_mb:.2f} MB")
-        status_lbl = "<span style='color:#34D399; font-weight:bold;'>כלול בסט הסופי</span>" if info.is_selected else "טרם נבחר"
+        status_lbl = tr("props.status_included") if info.is_selected else tr("props.status_not_selected")
         rows = [
-            ("סטטוס", status_lbl),
-            ("מיקום מקור", self._ltr(info.source_loc)),
+            (tr("props.row_status"), status_lbl),
+            (tr("props.row_source_loc"), self._ltr(info.source_loc)),
         ]
         if kind == "style" and info.accompaniment_raw_mb is not None:
-            rows.append(("משקל מקצב גולמי (ללא STS)", self._ltr(f"{info.accompaniment_raw_mb:.2f} MB")))
-            rows.append(("משקל כולל (מקצב + STS)", self._ltr(f"{info.raw_mb:.2f} MB")))
+            rows.append((tr("props.row_style_raw"), self._ltr(f"{info.accompaniment_raw_mb:.2f} MB")))
+            rows.append((tr("props.row_style_total"), self._ltr(f"{info.raw_mb:.2f} MB")))
         else:
-            rows.append(("משקל גולמי", self._ltr(f"{info.raw_mb:.2f} MB")))
+            rows.append((tr("props.row_raw_size"), self._ltr(f"{info.raw_mb:.2f} MB")))
         rows.append((delta_key, delta_val))
         if kind == "style" and info.tempo is not None:
-            rows.append(("טמפו", self._ltr(f"{info.tempo} BPM")))
+            rows.append((tr("props.row_tempo"), self._ltr(f"{info.tempo} BPM")))
         html = self._kv_rows(rows)
         self._body_lbl.setText(self._rtl_doc(html))
 
@@ -639,7 +644,7 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
         max_slots = n_pages * 8
 
         if self._active_focus == "bank":
-            self._badge.setText(f"הסט הסופי • מאפייני בנק ({kind_title})")
+            self._badge.setText(tr("props.final_badge_bank", kind=kind_title))
             custom = bank_names.get(self._cur_bank, "") if kind == "style" else ""
             self._title.setText(f"{bank_lbl} — {custom}" if custom else bank_lbl)
 
@@ -650,38 +655,38 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
 
             if kind == "style" and self._cur_bank.startswith("FAVORITE"):
                 self._edit_box.setVisible(True)
-                self._name_edit.setPlaceholderText(rtl_text("שם בנק מותאם (עד 17 תווים)..."))
+                self._name_edit.setPlaceholderText(rtl_text(tr("props.bank_name_placeholder")))
                 self._name_edit.setText(custom)
-                self._save_btn.setText("עדכן שם בנק")
+                self._save_btn.setText(tr("props.update_bank_name"))
 
             if occupied > 0:
-                self._remove_btn.setText("רוקן בנק מהסט הסופי")
+                self._remove_btn.setText(tr("props.clear_bank_final"))
                 self._remove_btn.setVisible(True)
 
             if kind == "style" and occupied > 0:
                 self._tempo_card.setVisible(True)
-                self._tempo_apply_btn.setText(rtl_text(f"החל על הבנק ({occupied})"))
+                self._tempo_apply_btn.setText(rtl_text(tr("props.apply_bank", count=occupied)))
                 self._tempo_apply_btn.setVisible(True)
                 self._tempo_reset_btn.setEnabled(True)
-                self._tempo_default_lbl.setText(f"החל טמפו אחיד על {occupied} מקצבים בבנק")
+                self._tempo_default_lbl.setText(tr("props.apply_bank_tempo", count=occupied))
                 self._tempo_default_lbl.setStyleSheet("font-size: 11px; color: #9CA3AF; border: none;")
-                self._sts_card.sync_batch(bank_entries, "הבנק")
+                self._sts_card.sync_batch(bank_entries, tr("props.scope_bank"))
 
             self._body_lbl.setText(
                 self._rtl_doc(
                     self._kv_rows([
-                        ("קובץ יעד", self._ltr(self._cur_bank)),
-                        ("משבצות תפוסות", self._ltr(f"{occupied} / {max_slots}")),
-                        ("נפח PCM ייחודי", self._ltr(f"{pcm_mb:.2f} MB")),
-                        ("סטי מקור", self._ltr(", ".join(src_sets)) if src_sets else "אין פריטים"),
+                        (tr("props.row_target_file"), self._ltr(self._cur_bank)),
+                        (tr("props.row_occupied"), self._ltr(f"{occupied} / {max_slots}")),
+                        (tr("props.row_unique_pcm"), self._ltr(f"{pcm_mb:.2f} MB")),
+                        (tr("props.row_source_sets"), self._ltr(", ".join(src_sets)) if src_sets else tr("props.row_no_items")),
                     ])
                 )
             )
             return
 
         if self._active_focus == "page":
-            self._badge.setText(f"הסט הסופי • מאפייני עמוד ({kind_title})")
-            self._title.setText(rtl_text(f"{bank_lbl} | עמוד {ltr_token(f'P{self._cur_page + 1}')}"))
+            self._badge.setText(tr("props.final_badge_page", kind=kind_title))
+            self._title.setText(rtl_text(tr("props.page_title", bank=bank_lbl, page=ltr_token(f"P{self._cur_page + 1}"))))
             base_slot = self._cur_page * 8
             page_entries: List[PreviewSlotInfo] = []
             occupied = 0
@@ -697,15 +702,15 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
             self._remove_page_btn.setVisible(occupied > 0)
             if kind == "style" and occupied > 0:
                 self._tempo_card.setVisible(True)
-                self._tempo_apply_btn.setText(rtl_text(f"החל על העמוד ({occupied})"))
+                self._tempo_apply_btn.setText(rtl_text(tr("props.apply_page", count=occupied)))
                 self._tempo_apply_btn.setVisible(True)
                 self._tempo_reset_btn.setEnabled(True)
-                self._tempo_default_lbl.setText(f"החל טמפו אחיד על {occupied} מקצבים בעמוד")
+                self._tempo_default_lbl.setText(tr("props.apply_page_tempo", count=occupied))
                 self._tempo_default_lbl.setStyleSheet("font-size: 11px; color: #9CA3AF; border: none;")
-                self._sts_card.sync_batch(page_entries, "העמוד")
+                self._sts_card.sync_batch(page_entries, tr("props.scope_page"))
             html = self._kv_rows([
-                ("משבצות תפוסות", self._ltr(f"{occupied} / 8")),
-                ("נפח PCM ייחודי", self._ltr(f"{pcm_mb:.2f} MB")),
+                (tr("props.row_occupied"), self._ltr(f"{occupied} / 8")),
+                (tr("props.row_unique_pcm"), self._ltr(f"{pcm_mb:.2f} MB")),
             ])
             html += "<hr style='border:none; border-top:1px solid #3A3F47; margin:8px 0;'>"
             html += slot_list_table(entries_by_pos)
@@ -713,14 +718,16 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
             return
 
         slot_num = (self._selected_slot or 0) + 1
-        self._badge.setText(f"הסט הסופי • מאפייני פריט ({kind_title})")
+        self._badge.setText(tr("props.final_badge_item", kind=kind_title))
         if not self._cur_entries:
-            self._title.setText(rtl_text(f"{bank_lbl} | {ltr_token(f'P{self._cur_page + 1}')} | מיקום {slot_num}"))
-            self._body_lbl.setText(self._rtl_doc("משבצת ריקה בסט הסופי."))
+            self._title.setText(
+                rtl_text(tr("props.slot_title", bank=bank_lbl, page=ltr_token(f"P{self._cur_page + 1}"), slot=slot_num))
+            )
+            self._body_lbl.setText(self._rtl_doc(tr("props.empty_final_slot")))
             return
 
         if len(self._cur_entries) > 1:
-            self._title.setText(f"התנגשות במיקום {slot_num} ({len(self._cur_entries)} פריטים)")
+            self._title.setText(tr("props.collision_title", slot=slot_num, count=len(self._cur_entries)))
             self._rebuild_collision_box()
             lines = [
                 f"• <b>{self._ltr(e.name)}</b> — {self._ltr(f'{e.source_set} ({e.source_loc})')}"
@@ -732,23 +739,23 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
         info = self._cur_entries[0]
         self._title.setText(info.name)
         self._edit_box.setVisible(True)
-        self._name_edit.setPlaceholderText(rtl_text("שם הפריט (עד 17 תווים)..."))
+        self._name_edit.setPlaceholderText(rtl_text(tr("props.item_name_placeholder")))
         self._name_edit.setText(info.name)
-        self._save_btn.setText("עדכן שם")
+        self._save_btn.setText(tr("props.update_name"))
         self._move_btn.setVisible(True)
         if kind == "style" and self._multi_count > 1:
             self._tempo_card.setVisible(True)
-            self._tempo_apply_btn.setText(f"החל על {self._multi_count} נבחרים")
+            self._tempo_apply_btn.setText(tr("props.apply_selected", count=self._multi_count))
             self._tempo_apply_btn.setVisible(True)
             self._tempo_reset_btn.setEnabled(True)
-            self._tempo_default_lbl.setText(f"נבחרו {self._multi_count} מקצבים (Ctrl+לחיצה) לעדכון טמפו")
+            self._tempo_default_lbl.setText(tr("props.apply_selected_tempo", count=self._multi_count))
             self._tempo_default_lbl.setStyleSheet("font-size: 11px; color: #A78BFA; border: none;")
             batch_entries = (
                 self._multi_entries
                 if len(self._multi_entries) > 1
                 else [e for e in self._cur_entries if e is not None]
             )
-            self._sts_card.sync_batch(batch_entries, f"{len(batch_entries)} נבחרים")
+            self._sts_card.sync_batch(batch_entries, tr("props.scope_selected", count=len(batch_entries)))
         elif kind == "style":
             self._sync_sts_override_ui()
             self._tempo_card.setVisible(True)
@@ -761,13 +768,17 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
             is_modified = def_bpm is not None and cur_bpm != def_bpm
             self._tempo_reset_btn.setEnabled(is_modified)
             if def_bpm is None:
-                self._tempo_default_lbl.setText("ברירת מחדל: לא זמינה")
+                self._tempo_default_lbl.setText(tr("props.tempo_default_na"))
                 self._tempo_default_lbl.setStyleSheet("font-size: 11px; color: #9CA3AF; border: none;")
             elif is_modified:
-                self._tempo_default_lbl.setText(rtl_text(f"ברירת מחדל (מקור): {ltr_token(f'{def_bpm} BPM')} (שונה)"))
+                self._tempo_default_lbl.setText(
+                    rtl_text(tr("props.tempo_default_changed", bpm=ltr_token(f"{def_bpm} BPM")))
+                )
                 self._tempo_default_lbl.setStyleSheet("font-size: 11px; color: #F59E0B; border: none;")
             else:
-                self._tempo_default_lbl.setText(rtl_text(f"ברירת מחדל (מקור): {ltr_token(f'{def_bpm} BPM')} (ללא שינוי)"))
+                self._tempo_default_lbl.setText(
+                    rtl_text(tr("props.tempo_default_same", bpm=ltr_token(f"{def_bpm} BPM")))
+                )
                 self._tempo_default_lbl.setStyleSheet("font-size: 11px; color: #34D399; border: none;")
         elif kind == "pad":
             self._pad_vol_card.setVisible(True)
@@ -776,23 +787,23 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
             self._pad_vol_slider.setValue(pct)
             self._pad_vol_slider.blockSignals(False)
             self._pad_vol_lbl.setText(f"{pct}%")
-        self._remove_btn.setText("הסר פריט מהסט הסופי")
+        self._remove_btn.setText(tr("props.remove_from_final"))
         self._remove_btn.setVisible(True)
 
         rows = [
-            ("מיקום יעד", self._ltr(f"{bank_lbl} | P{self._cur_page + 1} | {slot_num}")),
-            ("סט מקור", self._ltr(info.source_set)),
-            ("מיקום מקור", self._ltr(info.source_loc)),
-            ("שם מקורי", self._ltr(info.orig_name)),
+            (tr("props.row_target_loc"), self._ltr(f"{bank_lbl} | P{self._cur_page + 1} | {slot_num}")),
+            (tr("props.row_source_set"), self._ltr(info.source_set)),
+            (tr("props.row_source_loc"), self._ltr(info.source_loc)),
+            (tr("props.row_orig_name"), self._ltr(info.orig_name)),
         ]
         if kind == "style" and info.accompaniment_raw_mb is not None:
-            rows.append(("משקל מקצב גולמי (ללא STS)", self._ltr(f"{info.accompaniment_raw_mb:.2f} MB")))
-            rows.append(("משקל כולל (מקצב + STS)", self._ltr(f"{info.raw_mb:.2f} MB")))
+            rows.append((tr("props.row_style_raw"), self._ltr(f"{info.accompaniment_raw_mb:.2f} MB")))
+            rows.append((tr("props.row_style_total"), self._ltr(f"{info.raw_mb:.2f} MB")))
         else:
-            rows.append(("נפח גולמי", self._ltr(f"{info.raw_mb:.2f} MB")))
-        rows.append(("חיסכון RAM בהסרה", self._ltr(f"-{info.net_mb:.2f} MB")))
+            rows.append((tr("props.row_raw_volume"), self._ltr(f"{info.raw_mb:.2f} MB")))
+        rows.append((tr("props.row_ram_save_remove"), self._ltr(f"-{info.net_mb:.2f} MB")))
         if kind == "style" and info.tempo is not None:
-            rows.append(("טמפו", self._ltr(f"{info.tempo} BPM")))
+            rows.append((tr("props.row_tempo"), self._ltr(f"{info.tempo} BPM")))
         html = self._kv_rows(rows)
         self._body_lbl.setText(self._rtl_doc(html))
 
@@ -816,7 +827,7 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
                     sw = sub.takeAt(0).widget()
                     if sw is not None:
                         sw.deleteLater()
-        hdr = QLabel("פתרון התנגשות — הסר פריטים מיותרים:")
+        hdr = QLabel(tr("props.collision_hdr"))
         hdr.setStyleSheet("font-weight: 700; font-size: 11px; color: #F87171; border: none;")
         self._collision_lay.addWidget(hdr)
         for entry in self._cur_entries:
@@ -826,7 +837,7 @@ class PropertiesPanel(PropertiesTargetMixin, QFrame):
             lbl.setStyleSheet("color: #E5E7EB; font-size: 12px; border: none;")
             lbl.setWordWrap(True)
             lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            btn = QPushButton("הסר")
+            btn = QPushButton(tr("common.remove"))
             btn.setObjectName("dangerBtn")
             btn.setFixedWidth(56)
             btn.clicked.connect(lambda _c, idx=entry.item_index: self.item_removed.emit(self._current_kind, idx))

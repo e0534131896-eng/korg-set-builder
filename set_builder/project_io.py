@@ -90,7 +90,9 @@ def load_builder_project(path: Path) -> Dict[str, Any]:
     """Read and validate a Set Builder JSON project file."""
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or data.get("version") != 1:
-        raise ValueError("קובץ פרויקט לא תקין או גרסה לא נתמכת.")
+        from .i18n import tr
+
+        raise ValueError(tr("dialog.project.invalid_file"))
     raw_prefs = data.get("source_sts_prefs")
     if isinstance(raw_prefs, dict):
         data["source_sts_prefs"] = {

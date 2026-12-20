@@ -9,6 +9,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 from PyQt6.QtWidgets import QDialog, QFileDialog, QMenu, QMessageBox
 
 from .clipboard_ops import SelectionKey, allocate_selection_key
+from .i18n import tr
 from .models import DEFAULT_OUT_SET, DEFAULT_SETS_ROOT, STS_SECTIONS, BuilderItem, SelectedEntry
 from .project_io import load_builder_project, parse_source_sts_pref_key, save_builder_project
 from .set_browser_dialog import SetBrowserDialog
@@ -72,7 +73,7 @@ class WindowBuildMixin:
         set_dir, sn = self._pending_load_queue.pop(0)
         self._set_loading_ui_state(True)
         self._load_progress.setValue(0)
-        self._load_status_lbl.setText(f"טוען {sn}...")
+        self._load_status_lbl.setText(tr("header.loading_set", sn=sn))
 
         worker = LoadSetWorker(set_dir, sn)
         self._load_worker = worker
@@ -109,7 +110,7 @@ class WindowBuildMixin:
         self._post_load_callback = None
         self._set_loading_ui_state(False)
         self._recalculate_stats()
-        QMessageBox.critical(self, "שגיאה בטעינת סט", err_msg)
+        QMessageBox.critical(self, tr("dialog.load_set.error_title"), err_msg)
 
     def _on_add_set_clicked(self) -> None:
         start_dir = DEFAULT_SETS_ROOT if DEFAULT_SETS_ROOT.is_dir() else Path.home()
@@ -137,7 +138,7 @@ class WindowBuildMixin:
     def _on_save_project_clicked(self) -> bool:
         default_path = str(self._project_path or (DEFAULT_SETS_ROOT.parent / "project.korgproj"))
         chosen, _ = QFileDialog.getSaveFileName(
-            self, "שמור פרויקט עבודה", default_path, "Korg Set Project (*.korgproj *.json)"
+            self, tr("dialog.project.save_title"), default_path, "Korg Set Project (*.korgproj *.json)"
         )
         if not chosen:
             return False
@@ -148,7 +149,7 @@ class WindowBuildMixin:
             self.save_project_file(p)
             return True
         except Exception as exc:
-            QMessageBox.critical(self, "שגיאה בשמירת פרויקט", str(exc))
+            QMessageBox.critical(self, tr("dialog.project.save_error"), str(exc))
             return False
 
     def _update_sources_label(self) -> None:
@@ -159,11 +160,12 @@ class WindowBuildMixin:
         ]
         hidden_cnt = len(self._hidden_source_sets)
         if not visible and hidden_cnt == 0:
-            self._sources_lbl.setText(rtl_text(f"סטים טעונים: אין (לחץ 'הוסף סט ({ltr_token('.SET')})')"))
+            self._sources_lbl.setText(rtl_text(tr("status.sources_empty", ext=ltr_token(".SET"))))
             return
-        text = "סטים טעונים: " + (", ".join(visible) if visible else "אין לשוניות פתוחות")
+        list_str = ", ".join(visible) if visible else tr("status.sources_none_open")
+        text = tr("status.sources_prefix", list=list_str)
         if hidden_cnt:
-            text += f" | {hidden_cnt} סטים מוסתרים לייצוא"
+            text += tr("status.sources_hidden", count=hidden_cnt)
         self._sources_lbl.setText(text)
 
     def _source_usage_counts(self, sn: str) -> Tuple[int, int]:
@@ -205,7 +207,7 @@ class WindowBuildMixin:
         if sn is None:
             return
         menu = QMenu(self)
-        act_remove = menu.addAction(f"הסר את הסט '{sn}'...")
+        act_remove = menu.addAction(tr("dialog.remove_set.menu", sn=sn))
         if menu.exec(self._tabs.tabBar().mapToGlobal(pos)) == act_remove:
             self.remove_set(sn)
 
@@ -224,8 +226,8 @@ class WindowBuildMixin:
             if not has_refs:
                 ans = QMessageBox.question(
                     self,
-                    "הסרת סט",
-                    f"להסיר את הסט '{sn}' מהתוכנה?",
+                    tr("dialog.remove_set.title"),
+                    tr("dialog.remove_set.text", sn=sn),
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.Yes,
                 )
@@ -235,19 +237,22 @@ class WindowBuildMixin:
             else:
                 parts: List[str] = []
                 if sel_cnt:
-                    parts.append(f"{sel_cnt} פריטים שהועתקו")
+                    parts.append(tr("dialog.remove_set.part_items", count=sel_cnt))
                 if ov_cnt:
-                    parts.append(f"{ov_cnt} הגדרות STS מותאמות")
+                    parts.append(tr("dialog.remove_set.part_sts", count=ov_cnt))
                 box = QMessageBox(self)
-                box.setWindowTitle("הסרת סט בשימוש")
+                box.setWindowTitle(tr("dialog.remove_set.used_title"))
                 box.setIcon(QMessageBox.Icon.Question)
                 box.setText(
-                    f"מהסט '{sn}' נמצאים בשימוש בסט הסופי: {' ו-'.join(parts)}.\n"
-                    "כיצד תרצה להמשיך?"
+                    tr(
+                        "dialog.remove_set.used_text",
+                        sn=sn,
+                        parts=tr("dialog.remove_set.parts_join").join(parts),
+                    )
                 )
-                btn_keep = box.addButton("שמור פריטים שהועתקו (הסתר סט)", QMessageBox.ButtonRole.AcceptRole)
-                btn_drop = box.addButton("הסר סט וכל הפריטים ממנו", QMessageBox.ButtonRole.DestructiveRole)
-                box.addButton("ביטול", QMessageBox.ButtonRole.RejectRole)
+                btn_keep = box.addButton(tr("dialog.remove_set.keep_hidden"), QMessageBox.ButtonRole.AcceptRole)
+                btn_drop = box.addButton(tr("dialog.remove_set.drop_all"), QMessageBox.ButtonRole.DestructiveRole)
+                box.addButton(tr("common.cancel"), QMessageBox.ButtonRole.RejectRole)
                 box.setDefaultButton(btn_keep)
                 box.exec()
                 clicked = box.clickedButton()
@@ -309,7 +314,7 @@ class WindowBuildMixin:
         sources_raw: Dict[str, str] = data.get("sources", {})
         missing_dirs = [p for p in sources_raw.values() if not Path(p).is_dir()]
         if missing_dirs:
-            raise FileNotFoundError("תיקיות .SET מהפרויקט לא נמצאו:\n" + "\n".join(missing_dirs))
+            raise FileNotFoundError(tr("dialog.project.missing_dirs", dirs="\n".join(missing_dirs)))
 
         self._suppress_dirty = True
         try:
@@ -382,22 +387,22 @@ class WindowBuildMixin:
         if self._dirty:
             ans = QMessageBox.question(
                 self,
-                "שינויים לא שמורים",
-                "בוצעו שינויים מאז השמירה האחרונה. האם לטעון פרויקט אחר ולאבד את השינויים שלא נשמרו?",
+                tr("dialog.unsaved.title"),
+                tr("dialog.unsaved.load_text"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
             if ans != QMessageBox.StandardButton.Yes:
                 return
         chosen, _ = QFileDialog.getOpenFileName(
-            self, "טען פרויקט עבודה", str(DEFAULT_SETS_ROOT.parent), "Korg Set Project (*.korgproj *.json)"
+            self, tr("dialog.project.load_title"), str(DEFAULT_SETS_ROOT.parent), "Korg Set Project (*.korgproj *.json)"
         )
         if not chosen:
             return
         try:
             self.load_project_file(Path(chosen), async_load=True)
         except Exception as exc:
-            QMessageBox.critical(self, "שגיאה בטעינת פרויקט", str(exc))
+            QMessageBox.critical(self, tr("dialog.project.load_error"), str(exc))
 
     def collect_build_ops(
         self,
@@ -503,14 +508,11 @@ class WindowBuildMixin:
                 or resolved_out.is_relative_to(resolved_src)
                 or resolved_src.is_relative_to(resolved_out)
             ):
-                msg = (
-                    f"לא ניתן לייצא אל נתיב שחופף או מכיל את תיקיית המקור '{sn}' "
-                    f"({resolved_src}).\nבחר תיקיית יעד אחרת."
-                )
+                msg = tr("dialog.export.invalid_target_msg", sn=sn, path=resolved_src)
                 if self._export_dialog is not None:
                     self._export_dialog.set_build_finished(False, msg)
                 else:
-                    QMessageBox.critical(self, "נתיב יעד לא חוקי", msg)
+                    QMessageBox.critical(self, tr("dialog.export.invalid_target_title"), msg)
                 return
 
         style_ops, style_sts_masks, perf_ops, pad_ops = self.collect_build_ops()
@@ -518,10 +520,10 @@ class WindowBuildMixin:
         style_renames, perf_renames, pad_renames = self.collect_renames()
         sts_overrides_by_perf_set = self.collect_sts_overrides()
         self._btn_build.setEnabled(False)
-        self._btn_build.setText(rtl_text("בונה ומאמת..."))
+        self._btn_build.setText(rtl_text(tr("header.building")))
         self._build_progress.setRange(0, 100)
         self._build_progress.setValue(0)
-        self._build_progress.setFormat(rtl_text("מתחיל בנייה..."))
+        self._build_progress.setFormat(rtl_text(tr("browser.starting_build")))
         self._build_progress.setVisible(True)
         self._worker = BuildWorker(
             out_dir,
@@ -554,14 +556,14 @@ class WindowBuildMixin:
             self._worker.wait()
             self._worker = None
         self._build_progress.setVisible(False)
-        self._btn_build.setText("בנה ואמת סט")
+        self._btn_build.setText(tr("header.build_set"))
         self._recalculate_stats()
         if self._export_dialog is not None:
             self._export_dialog.set_build_finished(ok, report_text)
         elif ok:
-            QMessageBox.information(self, "הבנייה והאימות הושלמו בהצלחה", report_text.strip())
+            QMessageBox.information(self, tr("dialog.export.success_title"), report_text.strip())
         else:
-            QMessageBox.critical(self, "שגיאה בבנייה או באימות", report_text.strip())
+            QMessageBox.critical(self, tr("dialog.export.error_title"), report_text.strip())
 
     def _jump_to_preview_slot(
         self, widget: OrganPreviewWidget, kind: str, bank_file: str, page_idx: int, slot_offset: int
@@ -596,7 +598,7 @@ class WindowBuildMixin:
                 eff_name = entry.effective_name()
                 if query in eff_name.lower() or query in entry.item.name.lower():
                     bf, sl = resolved_dsts[key]
-                    matches.append((eff_name, self._organ_preview, key[1], bf, sl, "הסט הסופי"))
+                    matches.append((eff_name, self._organ_preview, key[1], bf, sl, tr("common.final_set")))
 
         for sn, src_widget in self._source_previews.items():
             if not search_all and current_widget is not src_widget:
@@ -608,7 +610,7 @@ class WindowBuildMixin:
 
         menu = QMenu(self._search_edit)
         if not matches:
-            empty_act = menu.addAction("לא נמצאו תוצאות")
+            empty_act = menu.addAction(tr("search.no_results"))
             empty_act.setEnabled(False)
         else:
             for name, widget, kind, bf, sl, tab_lbl in matches[:40]:

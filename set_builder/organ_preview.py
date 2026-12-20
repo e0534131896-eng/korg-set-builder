@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .i18n import tr
 from .models import PAD_BANKS, PERF_BANKS, STS_SECTIONS, STYLE_BANKS
 from .properties_panel import KindSlotsMap, PreviewSlotInfo, PropertiesPanel
 
@@ -55,9 +56,9 @@ class OrganPreviewWidget(QWidget):
     source_multi_action = pyqtSignal(str, list, str, int, str)
 
     _KIND_CONFIG: Dict[str, Tuple[str, str, Sequence[Tuple[str, str]], int]] = {
-        "style": ("מקצבים", "STYLE SELECT", STYLE_BANKS, 5),
-        "perf": ("Performances", "PERFORMANCE SELECT", PERF_BANKS, 5),
-        "pad": ("פאדים", "PAD SELECT", PAD_BANKS, 4),
+        "style": ("common.kind.style", "STYLE SELECT", STYLE_BANKS, 5),
+        "perf": ("common.kind.perf", "PERFORMANCE SELECT", PERF_BANKS, 5),
+        "pad": ("common.kind.pad", "PAD SELECT", PAD_BANKS, 4),
     }
 
     def __init__(
@@ -188,8 +189,8 @@ class OrganPreviewWidget(QWidget):
         kind_bar = QHBoxLayout(tab_strip)
         kind_bar.setContentsMargins(4, 3, 6, 0)
         kind_bar.setSpacing(2)
-        for kind, (title, _, _, _) in self._KIND_CONFIG.items():
-            btn = QPushButton(title)
+        for kind, (title_key, _, _, _) in self._KIND_CONFIG.items():
+            btn = QPushButton(tr(title_key))
             btn.setCheckable(True)
             btn.setChecked(kind == self._current_kind)
             btn.setFixedHeight(26)
@@ -204,10 +205,10 @@ class OrganPreviewWidget(QWidget):
             kind_bar.addWidget(btn)
         kind_bar.addStretch()
         if self._mode == "source":
-            self._multi_toggle_btn = QPushButton("בחירה מרובה")
+            self._multi_toggle_btn = QPushButton(tr("organ.multi_select"))
             self._multi_toggle_btn.setCheckable(True)
             self._multi_toggle_btn.setFixedHeight(23)
-            self._multi_toggle_btn.setToolTip("הפעל בחירה מרובה של משבצות (או החזק Ctrl ולחץ)")
+            self._multi_toggle_btn.setToolTip(tr("organ.multi_select_tooltip"))
             self._multi_toggle_btn.setStyleSheet(
                 "QPushButton { padding: 1px 10px; border: 1px solid #68686A; border-radius: 3px; "
                 "background: #E2E2E4; color: #1E1E20; font-family: Tahoma, 'Segoe UI'; font-size: 11px; font-weight: bold; }"
@@ -611,7 +612,8 @@ class OrganPreviewWidget(QWidget):
 
     def _refresh_view(self) -> None:
         kind = self._current_kind
-        kind_title, header_prefix, banks, n_pages = self._KIND_CONFIG[kind]
+        kind_title_key, header_prefix, banks, n_pages = self._KIND_CONFIG[kind]
+        kind_title = tr(kind_title_key)
         slots_map = self._slots_by_kind.get(kind, {})
         cur_bank = self._current_bank[kind]
         cur_page = min(self._current_page[kind], n_pages - 1)
@@ -625,7 +627,7 @@ class OrganPreviewWidget(QWidget):
             btn.setText(custom if custom else lbl)
             tip = f"{lbl}" + (f" — {custom}" if custom else "") + f" ({cnt}/{max_slots})"
             if self._mode == "source" and sel_cnt:
-                tip += f" | נבחרו: {sel_cnt}"
+                tip += tr("organ.selected_suffix", count=sel_cnt)
             btn.setToolTip(tip)
             btn.setChecked(bf == cur_bank)
             btn.setStyleSheet(self._state_button_qss(cnt, sel_cnt))
@@ -672,7 +674,7 @@ class OrganPreviewWidget(QWidget):
                 info = entries[0]
                 lbl_name.setText(info.name)
                 frame.setToolTip(
-                    f"{info.name}\nמקור: {info.source_set} | {info.source_loc}"
+                    tr("organ.tooltip_source", name=info.name, set=info.source_set, loc=info.source_loc)
                     if self._mode == "target"
                     else ""
                 )
@@ -695,10 +697,10 @@ class OrganPreviewWidget(QWidget):
                     custom_sts_dot.setVisible(True)
                     if len(info.sts_mask) == 0:
                         custom_sts_dot.setStyleSheet("background: #F43F5E; border-radius: 4px; border: 1px solid #FFFFFF;")
-                        custom_sts_dot.setToolTip("ללא STS (0/4)")
+                        custom_sts_dot.setToolTip(tr("organ.sts_none"))
                     else:
                         custom_sts_dot.setStyleSheet("background: #A855F7; border-radius: 4px; border: 1px solid #FFFFFF;")
-                        custom_sts_dot.setToolTip(f"STS מותאם אישית: {', '.join(info.sts_mask)}")
+                        custom_sts_dot.setToolTip(tr("organ.sts_custom", mask=", ".join(info.sts_mask)))
                 else:
                     custom_sts_dot.setVisible(False)
 
@@ -762,7 +764,7 @@ class OrganPreviewWidget(QWidget):
                     "border: none; background: transparent;"
                 )
                 names = " / ".join(e.name for e in entries[:2])
-                lbl_name.setText(f"התנגשות: {names}")
+                lbl_name.setText(tr("organ.collision_label", names=names))
                 if is_sel:
                     selected_title = lbl_name.text()
                 lbl_name.setStyleSheet(
@@ -840,8 +842,8 @@ class OrganPreviewWidget(QWidget):
             btn.setChecked(active)
             if overridden:
                 ov_set, ov_bank, ov_slot = info.sts_overrides[sec]
-                raw_name = f"מותאם ({ov_set})"
-                tip = f"{sec} (דרוס): {ov_set} | {ov_bank} #{ov_slot + 1}"
+                raw_name = tr("organ.sts_override_name", set=ov_set)
+                tip = tr("organ.sts_override_tip", sec=sec, set=ov_set, bank=ov_bank, slot=ov_slot + 1)
             else:
                 raw_name = info.sts_names.get(sec, "---") or "---"
                 tip = f"{sec}: {raw_name}"

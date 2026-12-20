@@ -30,8 +30,11 @@ from PyQt6.QtWidgets import (
 
 from korg_pa.bank_names import read_favorite_bank_names
 
+from .bug_report import install_crash_handler, log_message, setup_file_logging
+from .bug_report_dialog import BugReportDialog
 from .clipboard_ops import ClipboardPayload, SelectionKey, clone_selected_entry
 from .help import AboutDialog, HelpDialog
+from .i18n import qt_direction, set_language, tr
 from .models import (
     DEFAULT_OUT_SET,
     BuilderItem,
@@ -68,7 +71,10 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
         icon_path = Path(__file__).resolve().parent / "assets" / "app_icon.ico"
         if icon_path.is_file():
             self.setWindowIcon(QIcon(str(icon_path)))
-        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self._settings_path = settings_path or DEFAULT_SETTINGS_PATH
+        self._settings: AppSettings = load_app_settings(self._settings_path)
+        set_language(self._settings.language)
+        self.setLayoutDirection(qt_direction())
         self.resize(1280, 780)
 
         self._source_dirs: Dict[str, Path] = {}
@@ -96,8 +102,6 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
         self._current_snapshot = self._capture_undo_snapshot()
         self._enable_autosave = enable_autosave
         self._autosave_path = autosave_path or self.DEFAULT_AUTOSAVE_PATH
-        self._settings_path = settings_path or DEFAULT_SETTINGS_PATH
-        self._settings: AppSettings = load_app_settings(self._settings_path)
         self._auto_relocate_perfs = self._settings.auto_relocate_perfs
         self._auto_relocate_pads = self._settings.auto_relocate_pads
         self._enable_update_check = enable_update_check
@@ -200,7 +204,7 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
                 fw.undo()
             return
         if self.undo():
-            self.statusBar().showMessage("בוטלה הפעולה האחרונה (Ctrl+Z)", 2000)
+            self.statusBar().showMessage(tr("status.undo"), 2000)
 
     def _on_shortcut_redo(self) -> None:
         if self._is_text_input_focused():
@@ -209,7 +213,7 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
                 fw.redo()
             return
         if self.redo():
-            self.statusBar().showMessage("שוחזרה הפעולה שבוטלה (Ctrl+Y)", 2000)
+            self.statusBar().showMessage(tr("status.redo"), 2000)
 
     def _write_autosave(self) -> None:
         if not self._enable_autosave or not self._dirty:
@@ -240,11 +244,11 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
         if not self._autosave_path.is_file():
             return
         box = QMessageBox(self)
-        box.setWindowTitle("שחזור נתונים מהפעלה קודמת")
-        box.setText("נמצאו נתוני עבודה מהפעלה קודמת שנסגרה באופן לא צפוי.\nהאם לשחזר את העבודה?")
+        box.setWindowTitle(tr("dialog.recovery.title"))
+        box.setText(tr("dialog.recovery.text"))
         box.setIcon(QMessageBox.Icon.Question)
-        btn_restore = box.addButton("שחזר עבודה", QMessageBox.ButtonRole.AcceptRole)
-        btn_discard = box.addButton("מחק והתחל נקי", QMessageBox.ButtonRole.DestructiveRole)
+        btn_restore = box.addButton(tr("dialog.recovery.restore"), QMessageBox.ButtonRole.AcceptRole)
+        btn_discard = box.addButton(tr("dialog.recovery.discard"), QMessageBox.ButtonRole.DestructiveRole)
         box.setDefaultButton(btn_restore)
         box.exec()
         if box.clickedButton() == btn_restore:
@@ -253,8 +257,8 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
             except Exception as exc:
                 QMessageBox.critical(
                     self,
-                    "שגיאה בשחזור עבודה",
-                    f"לא ניתן לטעון את קובץ השחזור:\n{exc}",
+                    tr("dialog.recovery.error_title"),
+                    tr("dialog.recovery.error_text", exc=exc),
                 )
                 self._clear_autosave()
         else:
@@ -275,23 +279,23 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
         header_lay.setContentsMargins(14, 8, 14, 8)
         header_lay.setSpacing(10)
 
-        self._btn_add_set = QPushButton(rtl_text(f"הוסף סט ({ltr_token('.SET')})"))
+        self._btn_add_set = QPushButton(rtl_text(tr("header.add_set", ext=ltr_token(".SET"))))
         self._btn_add_set.setIcon(st.standardIcon(QStyle.StandardPixmap.SP_DirOpenIcon))
-        self._btn_add_set.setToolTip("פתח את דפדפן הסטים לטעינת תיקיית .SET אחת או יותר")
+        self._btn_add_set.setToolTip(tr("header.add_set_tooltip"))
         self._btn_add_set.clicked.connect(self._on_add_set_clicked)
 
-        self._btn_save_proj = QPushButton("שמור פרויקט")
+        self._btn_save_proj = QPushButton(tr("header.save_project"))
         self._btn_save_proj.setIcon(st.standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton))
-        self._btn_save_proj.setToolTip("שמור את מצב העבודה הנוכחי לקובץ פרויקט (.korgproj)")
+        self._btn_save_proj.setToolTip(tr("header.save_project_tooltip"))
         self._btn_save_proj.clicked.connect(self._on_save_project_clicked)
 
-        self._btn_load_proj = QPushButton("טען פרויקט")
+        self._btn_load_proj = QPushButton(tr("header.load_project"))
         self._btn_load_proj.setIcon(st.standardIcon(QStyle.StandardPixmap.SP_DialogOpenButton))
-        self._btn_load_proj.setToolTip("טען פרויקט קיים (.korgproj)")
+        self._btn_load_proj.setToolTip(tr("header.load_project_tooltip"))
         self._btn_load_proj.clicked.connect(self._on_load_project_clicked)
 
-        self._btn_settings = QPushButton("הגדרות")
-        self._btn_settings.setToolTip("פתח חלונית הגדרות (שיבוץ אוטומטי, עדכונים ועוד)")
+        self._btn_settings = QPushButton(tr("header.settings"))
+        self._btn_settings.setToolTip(tr("header.settings_tooltip"))
         self._btn_settings.clicked.connect(self._on_open_settings)
 
         center_meter = QWidget()
@@ -322,34 +326,37 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
         center_lay.addWidget(self._ram_bar)
         center_lay.addLayout(meta_row)
 
-        self._btn_build = QPushButton("בנה ואמת סט")
+        self._btn_build = QPushButton(tr("header.build_set"))
         self._btn_build.setObjectName("primaryBuildBtn")
         self._btn_build.setIcon(st.standardIcon(QStyle.StandardPixmap.SP_DialogApplyButton))
-        self._btn_build.setToolTip("בנה תיקיית .SET חדשה, פתור התנגשויות ואמת תקינות")
+        self._btn_build.setToolTip(tr("header.build_set_tooltip"))
         self._btn_build.clicked.connect(self._on_build_clicked)
 
         self._btn_help = QToolButton()
-        self._btn_help.setText("עזרה")
+        self._btn_help.setText(tr("header.help"))
         self._btn_help.setIcon(st.standardIcon(QStyle.StandardPixmap.SP_MessageBoxQuestion))
         self._btn_help.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self._btn_help.setToolTip("מדריך למשתמש (F1), קיצורי מקלדת ואודות")
+        self._btn_help.setToolTip(tr("header.help_tooltip"))
         self._btn_help.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         help_menu = QMenu(self._btn_help)
-        act_guide = QAction(rtl_text("מדריך למשתמש (F1)"), self)
+        act_guide = QAction(rtl_text(tr("menu.user_guide")), self)
         act_guide.triggered.connect(lambda: self._on_open_help("welcome"))
-        act_shortcuts = QAction("קיצורי מקלדת", self)
+        act_shortcuts = QAction(tr("menu.shortcuts"), self)
         act_shortcuts.triggered.connect(lambda: self._on_open_help("shortcuts"))
-        act_faq = QAction("שאלות נפוצות ופתרון תקלות", self)
+        act_faq = QAction(tr("menu.faq"), self)
         act_faq.triggered.connect(lambda: self._on_open_help("faq_troubleshooting"))
-        act_check_updates = QAction("בדוק עדכונים...", self)
+        act_check_updates = QAction(tr("menu.check_updates"), self)
         act_check_updates.triggered.connect(lambda: self.check_for_updates(silent=False))
-        act_about = QAction(rtl_text("אודות..."), self)
+        act_report_bug = QAction(rtl_text(tr("menu.report_bug")), self)
+        act_report_bug.triggered.connect(lambda: self._on_report_bug())
+        act_about = QAction(rtl_text(tr("menu.about")), self)
         act_about.triggered.connect(self._on_open_about)
         help_menu.addAction(act_guide)
         help_menu.addAction(act_shortcuts)
         help_menu.addAction(act_faq)
         help_menu.addSeparator()
         help_menu.addAction(act_check_updates)
+        help_menu.addAction(act_report_bug)
         help_menu.addAction(act_about)
         self._btn_help.setMenu(help_menu)
 
@@ -373,7 +380,7 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
         load_layout = QHBoxLayout(self._loading_strip)
         load_layout.setContentsMargins(0, 0, 0, 0)
         load_layout.setSpacing(8)
-        self._load_status_lbl = QLabel(rtl_text("טוען..."))
+        self._load_status_lbl = QLabel(rtl_text(tr("header.loading")))
         self._load_status_lbl.setStyleSheet("color: #10B981; font-weight: bold;")
         self._load_progress = QProgressBar()
         self._load_progress.setRange(0, 100)
@@ -403,7 +410,7 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
         search_lay.setContentsMargins(6, 2, 6, 4)
         search_lay.setSpacing(6)
         self._search_edit = QLineEdit()
-        self._search_edit.setPlaceholderText(rtl_text("חיפוש מקצב / צליל / פאד (Ctrl+F)..."))
+        self._search_edit.setPlaceholderText(rtl_text(tr("search.placeholder")))
         self._search_edit.setClearButtonEnabled(True)
         self._search_edit.setMinimumWidth(210)
         self._search_edit.setMaximumWidth(270)
@@ -413,14 +420,14 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
         self._search_timer.timeout.connect(self._on_search_triggered)
         self._search_edit.textChanged.connect(self._on_search_text_changed)
         self._search_edit.returnPressed.connect(self._on_search_triggered)
-        self._search_btn = QPushButton("חפש")
+        self._search_btn = QPushButton(tr("search.button"))
         self._search_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._search_btn.setToolTip("הצג תוצאות חיפוש (Enter)")
+        self._search_btn.setToolTip(tr("search.tooltip"))
         self._search_btn.clicked.connect(self._on_search_triggered)
         self._search_scope_combo = QComboBox()
-        self._search_scope_combo.addItem("חפש ב: כל הסטים", True)
-        self._search_scope_combo.addItem("חפש ב: הטאב הנוכחי", False)
-        self._search_scope_combo.setToolTip("טווח החיפוש")
+        self._search_scope_combo.addItem(tr("search.scope_all"), True)
+        self._search_scope_combo.addItem(tr("search.scope_current"), False)
+        self._search_scope_combo.setToolTip(tr("search.scope_tooltip"))
         search_lay.addWidget(self._search_edit)
         search_lay.addWidget(self._search_btn)
         search_lay.addWidget(self._search_scope_combo)
@@ -462,7 +469,7 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
         self._tabs.addTab(
             self._organ_preview,
             self.style().standardIcon(QStyle.StandardPixmap.SP_DriveHDIcon),
-            "הסט הסופי",
+            tr("common.final_set"),
         )
         # Never allow closing Tab 0 ("הסט הסופי")
         self._tabs.tabBar().setTabButton(0, QTabBar.ButtonPosition.RightSide, None)
@@ -475,7 +482,7 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
         footer.setObjectName("studioFooter")
         footer_lay = QHBoxLayout(footer)
         footer_lay.setContentsMargins(14, 5, 14, 5)
-        self._sources_lbl = QLabel(rtl_text(f"סטים טעונים: אין (לחץ 'הוסף סט ({ltr_token('.SET')})')"))
+        self._sources_lbl = QLabel(rtl_text(tr("status.sources_empty", ext=ltr_token(".SET"))))
         self._sources_lbl.setStyleSheet("color: #9CA3AF; font-size: 11px;")
         footer_lay.addWidget(self._sources_lbl)
         footer_lay.addStretch()
@@ -494,6 +501,9 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
 
     def _on_open_about(self) -> None:
         AboutDialog(self, on_open_help=self._on_open_help).exec()
+
+    def _on_report_bug(self, crash_traceback: str = "") -> None:
+        BugReportDialog(self, crash_traceback=crash_traceback).exec()
 
     def _apply_ram_bar_style(self, chunk_color: str) -> None:
         self._ram_bar.setStyleSheet(ram_bar_qss(chunk_color))
@@ -578,7 +588,7 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
         close_btn = QToolButton()
         close_btn.setObjectName("tabCloseBtn")
         close_btn.setText("×")
-        close_btn.setToolTip(f"הסר את הסט '{sn}'")
+        close_btn.setToolTip(tr("status.remove_set_tooltip", sn=sn))
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         close_btn.clicked.connect(lambda _=False, w=src_widget: self._on_tab_close_requested(self._tabs.indexOf(w)))
         self._tabs.tabBar().setTabButton(tab_idx, QTabBar.ButtonPosition.RightSide, close_btn)
@@ -617,7 +627,11 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
     def check_for_updates(self, silent: bool = False) -> None:
         if self._update_worker is not None and self._update_worker.isRunning():
             if not silent:
-                QMessageBox.information(self, "בדיקת עדכונים", "בדיקת עדכונים כבר פועלת ברקע.")
+                QMessageBox.information(
+                    self,
+                    tr("dialog.update.already_running_title"),
+                    tr("dialog.update.already_running_text"),
+                )
             return
         self._update_check_silent = silent
         worker = UpdateCheckWorker(parent=self)
@@ -644,18 +658,18 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
         if not self._update_check_silent:
             QMessageBox.information(
                 self,
-                "עדכונים",
+                tr("dialog.update.up_to_date_title"),
                 rtl_text(
-                    f"אתה משתמש בגרסה העדכנית ביותר ({ltr_token(current_ver)})."
+                    tr("dialog.update.up_to_date_text", ver=ltr_token(current_ver))
                     if latest_ver
-                    else f"הגרסה הנוכחית: {ltr_token(current_ver)}"
+                    else tr("dialog.update.current_ver", ver=ltr_token(current_ver))
                 ),
             )
 
     def _on_update_check_failed(self, error_msg: str) -> None:
         self._update_worker = None
         if not self._update_check_silent:
-            QMessageBox.warning(self, "שגיאה בבדיקת עדכונים", error_msg)
+            QMessageBox.warning(self, tr("dialog.update.check_error_title"), error_msg)
 
     def _quit_for_update(self) -> None:
         self._dirty = False
@@ -666,23 +680,26 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
         if self._worker is not None and self._worker.isRunning():
             QMessageBox.warning(
                 self,
-                "בניית סט בתהליך",
-                "לא ניתן להמשיך בזמן שבניית הסט והאימות עדיין פועלים.\nאנא המתן לסיום התהליך.",
+                tr("dialog.build_busy.title"),
+                tr("dialog.build_busy.text"),
             )
             return False
         if not self._dirty:
             self._clear_autosave()
             return True
         box = QMessageBox(self)
-        box.setWindowTitle("שינויים לא שמורים")
-        box.setText("בוצעו שינויים מאז השמירה האחרונה. האם לשמור את הפרויקט לפני היציאה?")
+        box.setWindowTitle(tr("dialog.unsaved.title"))
+        box.setText(tr("dialog.unsaved.exit_text"))
         box.setIcon(QMessageBox.Icon.Warning)
-        btn_save = box.addButton("שמור והמשך" if for_update else "שמור וצא", QMessageBox.ButtonRole.AcceptRole)
+        btn_save = box.addButton(
+            tr("dialog.unsaved.save_continue") if for_update else tr("dialog.unsaved.save_exit"),
+            QMessageBox.ButtonRole.AcceptRole,
+        )
         btn_discard = box.addButton(
-            "המשך בלי לשמור" if for_update else "צא בלי לשמור",
+            tr("dialog.unsaved.continue_no_save") if for_update else tr("dialog.unsaved.exit_no_save"),
             QMessageBox.ButtonRole.DestructiveRole,
         )
-        btn_cancel = box.addButton("ביטול", QMessageBox.ButtonRole.RejectRole)
+        btn_cancel = box.addButton(tr("common.cancel"), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(btn_save)
         box.exec()
         clicked = box.clickedButton()
@@ -716,17 +733,26 @@ class SetBuilderMvpWindow(WindowEditingMixin, WindowStatsMixin, WindowBuildMixin
 def _qt_message_filter(_msg_type: object, _context: object, message: str) -> None:
     if "QEventDispatcherWin32Private::registerTimer" in message:
         return
+    log_message("WARNING", f"Qt: {message}")
     sys.stderr.write(f"{message}\n")
 
 
 def main() -> int:
+    setup_file_logging()
     qInstallMessageHandler(_qt_message_filter)
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setStyleSheet(STUDIO_QSS)
+    set_language(load_app_settings().language)
+    app.setLayoutDirection(qt_direction())
     icon_path = Path(__file__).resolve().parent / "assets" / "app_icon.ico"
     if icon_path.is_file():
         app.setWindowIcon(QIcon(str(icon_path)))
     win = SetBuilderMvpWindow()
+
+    def _on_unhandled_crash(tb_text: str) -> None:
+        QTimer.singleShot(0, lambda: win._on_report_bug(crash_traceback=tb_text))
+
+    install_crash_handler(on_crash=_on_unhandled_crash)
     win.show()
     return app.exec()

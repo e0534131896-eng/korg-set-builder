@@ -17,6 +17,7 @@ from .clipboard_ops import (
     compute_desired_slots,
     plan_fill_free_slots,
 )
+from .i18n import tr
 from .models import STS_SECTIONS, BuilderItem, SelectedEntry
 from .organ_preview import OrganPreviewWidget
 
@@ -171,8 +172,8 @@ class WindowEditingMixin:
             if conflicts:
                 QMessageBox.warning(
                     self,
-                    "התנגשות במיקום היעד",
-                    "לא ניתן לשבץ במיקום היחסי בעמוד כי חלק מהמשבצות כבר תפוסות:\n"
+                    tr("dialog.collision.title"),
+                    tr("dialog.collision.keep_pos_blocked")
                     + "\n".join(conflicts[:8]),
                 )
                 return
@@ -475,7 +476,7 @@ class WindowEditingMixin:
         payload = self._capture_active_payload(cut=False)
         if payload is not None:
             self._clipboard = payload
-            self.statusBar().showMessage(f"הועתקו {len(payload.items)} פריטים ללוח", 2500)
+            self.statusBar().showMessage(tr("status.copied_items", count=len(payload.items)), 2500)
 
     def _on_shortcut_cut(self) -> None:
         if self._is_text_input_focused():
@@ -486,7 +487,7 @@ class WindowEditingMixin:
         payload = self._capture_active_payload(cut=True)
         if payload is not None:
             self._clipboard = payload
-            self.statusBar().showMessage(f"נגזרו {len(payload.items)} פריטים להעברה (Ctrl+V להדבקה)", 2500)
+            self.statusBar().showMessage(tr("status.cut_items", count=len(payload.items)), 2500)
 
     def _on_shortcut_paste(self) -> None:
         if self._is_text_input_focused():
@@ -637,8 +638,8 @@ class WindowEditingMixin:
             if any(a is None for a in assigned):
                 QMessageBox.warning(
                     self,
-                    "אין מספיק מקום ביעד",
-                    f"בבנק היעד אין מספיק סלוטים פנויים עבור כל {len(payload.items)} הפריטים.",
+                    tr("dialog.collision.no_space_title"),
+                    tr("dialog.collision.no_space_text", count=len(payload.items)),
                 )
         else:
             assigned = desired

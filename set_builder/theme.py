@@ -292,13 +292,17 @@ def ram_bar_qss(chunk_color: str) -> str:
 
 
 def rtl_text(text: str) -> str:
-    """Wrap text in a Unicode Right-to-Left Isolate so Qt renders Hebrew/mixed strings in RTL order."""
-    return f"\u2067{text}\u2069"
+    """Wrap text in a Unicode Right-to-Left Isolate only when the active UI language is RTL."""
+    from .i18n import bidi_text
+
+    return bidi_text(text)
 
 
 def ltr_token(text: str) -> str:
-    """Wrap an LTR token (e.g. '.SET', '128 BPM') in a Unicode Left-to-Right Isolate."""
-    return f"\u2066{text}\u2069"
+    """Wrap an LTR token (e.g. '.SET', '128 BPM') in a Unicode LRI isolate only in RTL UI."""
+    from .i18n import ltr_token as _ltr_token
+
+    return _ltr_token(text)
 
 
 def loading_bar_qss() -> str:

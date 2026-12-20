@@ -6,6 +6,8 @@ import html
 import re
 from typing import Dict, List, Optional
 
+from ..i18n import get_language, is_rtl, tr
+from .en import TOPICS_EN
 from .topics_editing import TOPICS_EDITING
 from .topics_getting_started import TOPICS_GETTING_STARTED
 from .topics_reference import TOPICS_REFERENCE
@@ -15,6 +17,19 @@ HELP_TOPICS: List[Dict[str, object]] = [
     *TOPICS_EDITING,
     *TOPICS_REFERENCE,
 ]
+
+_TOPICS_BY_LANG: Dict[str, List[Dict[str, object]]] = {
+    "he": HELP_TOPICS,
+    "en": TOPICS_EN,
+}
+
+
+def get_help_topics(lang: Optional[str] = None) -> List[Dict[str, object]]:
+    """Return help topics for `lang` (or the active app language), falling back to English/Hebrew."""
+    code = (lang or get_language()).lower()
+    if code in _TOPICS_BY_LANG:
+        return _TOPICS_BY_LANG[code]
+    return _TOPICS_BY_LANG.get("en", HELP_TOPICS)
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _CODE_RE = re.compile(r"<code>(.*?)</code>", re.DOTALL)
@@ -160,9 +175,9 @@ th {
 """
 
 
-def find_topic(topic_id: str) -> Optional[Dict[str, object]]:
+def find_topic(topic_id: str, lang: Optional[str] = None) -> Optional[Dict[str, object]]:
     """Return the topic dict matching topic_id, or None."""
-    for topic in HELP_TOPICS:
+    for topic in get_help_topics(lang):
         if topic["id"] == topic_id:
             return topic
     return None
@@ -172,13 +187,14 @@ def _strip_html(text: str) -> str:
     return html.unescape(_TAG_RE.sub(" ", text)).lower()
 
 
-def search_topics(query: str) -> List[Dict[str, object]]:
-    """Filter and rank HELP_TOPICS: title/keyword matches before body-only matches."""
+def search_topics(query: str, lang: Optional[str] = None) -> List[Dict[str, object]]:
+    """Filter and rank topics: title/keyword matches before body-only matches."""
+    topics = get_help_topics(lang)
     q = query.strip().lower()
     if not q:
-        return list(HELP_TOPICS)
+        return list(topics)
     scored: List[tuple[int, int, Dict[str, object]]] = []
-    for idx, topic in enumerate(HELP_TOPICS):
+    for idx, topic in enumerate(topics):
         title = str(topic["title"]).lower()
         category = str(topic["category"]).lower()
         keywords = " ".join(str(k) for k in topic.get("keywords", [])).lower()
@@ -198,22 +214,31 @@ def search_topics(query: str) -> List[Dict[str, object]]:
     return [item[2] for item in scored]
 
 
-def render_topic_html(topic: Dict[str, object], standalone: bool = False) -> str:
-    """Wrap a topic HTML snippet into a full dark-themed RTL document."""
+def render_topic_html(topic: Dict[str, object], standalone: bool = False, lang: Optional[str] = None) -> str:
+    """Wrap a topic HTML snippet into a full dark-themed RTL or LTR document."""
+    active_lang = (lang or get_language()).lower()
+    rtl = active_lang == "he" or (lang is None and is_rtl())
+    doc_dir = "rtl" if rtl else "ltr"
+    align = "right" if rtl else "left"
     title = html.escape(str(topic["title"]))
     category = html.escape(str(topic["category"]))
     body = str(topic["body"])
+    css = _TOPIC_CSS
+    if not rtl:
+        css = css.replace("direction: rtl;", "direction: ltr;").replace("text-align: right;", "text-align: left;").replace("padding-right: 22px;", "padding-left: 22px;")
     if standalone:
         # Convert internal help:// links into simple anchors when opened in a browser
         body = body.replace('href="help://', 'href="#')
-    else:
+    elif rtl:
         body = _inject_qt_rtl(body)
+    app_label = "\u2066Korg Pa600 Set Builder Help\u2069" if rtl else "Korg Pa600 Set Builder Help"
+    meta_text = tr("help.category_meta", category=category, app=app_label)
     return (
         "<!DOCTYPE html>"
-        '<html lang="he" dir="rtl"><head><meta charset="utf-8">'
+        f'<html lang="{html.escape(active_lang)}" dir="{doc_dir}"><head><meta charset="utf-8">'
         f"<title>{title}</title>"
-        f"<style>{_TOPIC_CSS}</style></head><body dir=\"rtl\">"
+        f"<style>{css}</style></head><body dir=\"{doc_dir}\">"
         f"{body}"
-        f'<div class="meta" dir="rtl" align="right">קטגוריה: {category} • \u2066Korg Pa600 Set Builder Help\u2069</div>'
+        f'<div class="meta" dir="{doc_dir}" align="{align}">{meta_text}</div>'
         "</body></html>"
     )
